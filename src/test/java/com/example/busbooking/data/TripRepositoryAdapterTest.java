@@ -4,6 +4,7 @@ import com.example.busbooking.data.adapter.TripRepositoryAdapter;
 import com.example.busbooking.data.entity.TripEntity;
 import com.example.busbooking.data.mapper.TripPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataTripRepository;
+import com.example.busbooking.config.LockWaitMetrics;
 import com.example.busbooking.domain.model.Trip;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,10 +30,13 @@ class TripRepositoryAdapterTest {
     @Mock
     private Trip trip;
 
+    @Mock
+    private LockWaitMetrics lockWaitMetrics;
+
     @Test
     void search_withoutDatePassesBothDateBoundsAsNull() {
         when(repository.search(null, 2L, null, null)).thenReturn(List.of());
-        TripRepositoryAdapter adapter = new TripRepositoryAdapter(repository, mapper);
+        TripRepositoryAdapter adapter = new TripRepositoryAdapter(repository, mapper, lockWaitMetrics);
 
         assertEquals(List.of(), adapter.search(null, 2L, null));
 
@@ -48,7 +52,7 @@ class TripRepositoryAdapterTest {
                 eq(LocalDate.of(2026, 10, 26).atStartOfDay())))
                 .thenReturn(List.of(entity));
         when(mapper.toDomain(entity)).thenReturn(trip);
-        TripRepositoryAdapter adapter = new TripRepositoryAdapter(repository, mapper);
+        TripRepositoryAdapter adapter = new TripRepositoryAdapter(repository, mapper, lockWaitMetrics);
 
         assertEquals(List.of(trip), adapter.search(1L, 2L, LocalDate.of(2026, 10, 25)));
 

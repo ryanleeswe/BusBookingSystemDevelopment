@@ -1,6 +1,7 @@
 package com.example.busbooking.data.adapter;
 
 import com.example.busbooking.business.port.repository.BookingRepository;
+import com.example.busbooking.config.LockWaitMetrics;
 import com.example.busbooking.data.entity.BookingEntity;
 import com.example.busbooking.data.mapper.BookingPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataBookingRepository;
@@ -14,10 +15,13 @@ import java.util.Optional;
 public class BookingRepositoryAdapter implements BookingRepository {
     private final SpringDataBookingRepository repository;
     private final BookingPersistenceMapper mapper;
+    private final LockWaitMetrics lockWaitMetrics;
 
-    public BookingRepositoryAdapter(SpringDataBookingRepository repository, BookingPersistenceMapper mapper) {
+    public BookingRepositoryAdapter(SpringDataBookingRepository repository, BookingPersistenceMapper mapper,
+                                    LockWaitMetrics lockWaitMetrics) {
         this.repository = repository;
         this.mapper = mapper;
+        this.lockWaitMetrics = lockWaitMetrics;
     }
 
     public Booking save(Booking booking) {
@@ -34,7 +38,7 @@ public class BookingRepositoryAdapter implements BookingRepository {
         return repository.findById(id).map(mapper::toDomain);
     }
     public Optional<Booking> findByIdForUpdate(Long id) {
-        return repository.findByIdForUpdate(id).map(mapper::toDomain);
+        return lockWaitMetrics.record("booking", () -> repository.findByIdForUpdate(id).map(mapper::toDomain));
     }
     public List<Booking> findByUserId(Long userId) {
         return repository.findAllByUserIdOrderByBookedAtDesc(userId).stream().map(mapper::toDomain).toList();

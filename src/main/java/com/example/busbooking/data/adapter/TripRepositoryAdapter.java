@@ -1,6 +1,7 @@
 package com.example.busbooking.data.adapter;
 
 import com.example.busbooking.business.port.repository.TripRepository;
+import com.example.busbooking.config.LockWaitMetrics;
 import com.example.busbooking.data.entity.TripEntity;
 import com.example.busbooking.data.mapper.TripPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataTripRepository;
@@ -19,12 +20,15 @@ public class TripRepositoryAdapter implements TripRepository {
 
     private final SpringDataTripRepository springDataTripRepository;
     private final TripPersistenceMapper tripPersistenceMapper;
+    private final LockWaitMetrics lockWaitMetrics;
 
     public TripRepositoryAdapter(
             SpringDataTripRepository springDataTripRepository,
-            TripPersistenceMapper tripPersistenceMapper) {
+            TripPersistenceMapper tripPersistenceMapper,
+            LockWaitMetrics lockWaitMetrics) {
         this.springDataTripRepository = springDataTripRepository;
         this.tripPersistenceMapper = tripPersistenceMapper;
+        this.lockWaitMetrics = lockWaitMetrics;
     }
 
     @Override
@@ -77,8 +81,8 @@ public class TripRepositoryAdapter implements TripRepository {
 
     @Override
     public Optional<Trip> findByIdForUpdate(Long tripId) {
-        return springDataTripRepository.findByIdForUpdate(tripId)
-                .map(tripPersistenceMapper::toDomain);
+        return lockWaitMetrics.record("trip", () -> springDataTripRepository.findByIdForUpdate(tripId)
+                .map(tripPersistenceMapper::toDomain));
     }
 
     @Override

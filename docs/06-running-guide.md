@@ -149,6 +149,23 @@ $env:BOOTSTRAP_SUPER_ADMIN_ENABLED = "false"
 
 ## 6.6. Kiểm tra sau khi khởi chạy
 
+### Monitoring và request logs (Phase 2)
+
+Actuator cung cấp `GET /actuator/health` (readiness/liveness) và `GET /actuator/metrics`. Với Compose, dùng cổng host `8086`; chạy local dùng `8085`. Chỉ hai endpoint `health` và `metrics` được expose. Health không tiết lộ chi tiết dependency; khi deployment, giới hạn hai endpoint này bằng network policy hoặc reverse proxy. Có thể đổi cổng quản trị bằng `MANAGEMENT_SERVER_PORT` nếu cần tách khỏi API.
+
+Các HTTP request trả `X-Request-Id` và log một dòng gồm `requestId`, method, path, status, thời gian xử lý. Client có thể gửi ID hợp lệ (tối đa 64 ký tự chữ/số, `-`, `_`, `.`) để nối log; ID khác định dạng sẽ được thay bằng UUID. Không log query string, body, headers, email, số điện thoại hoặc thông điệp exception. Micrometer tự thu `http.server.requests` và HikariCP pool gauges; histogram latency bật để quan sát phân vị. Metric `busbooking.lock.wait` có tag `resource=trip|booking` đo thời gian chờ truy vấn pessimistic lock; đây là thời gian call lấy khóa, không phải toàn bộ thời gian transaction.
+
+Kiểm tra nhanh:
+
+```powershell
+Invoke-RestMethod http://localhost:8085/actuator/health
+Invoke-RestMethod http://localhost:8085/actuator/metrics/http.server.requests
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active
+Invoke-RestMethod http://localhost:8085/actuator/metrics/busbooking.lock.wait
+```
+
+Metric lock chỉ xuất hiện sau khi có luồng booking/cancel tương ứng; có thể xem metric có tag bằng query `?tag=resource:trip`. Endpoint metrics phù hợp để kiểm tra thủ công/thu thập nội bộ; repo chưa cấu hình Prometheus/Grafana hoặc cảnh báo ngoài tiến trình.
+
 Với backend local cổng 8085 hoặc Compose publish 8086, khi tài liệu API được bật:
 
 | Thành phần | URL |
