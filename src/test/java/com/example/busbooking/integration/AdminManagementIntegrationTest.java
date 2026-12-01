@@ -396,12 +396,14 @@ class AdminManagementIntegrationTest {
         Long id = createTrip();
         for (Long actor : List.of(admin, superAdmin)) {
             var booking = bookings.create(user, id, "Passenger", "0901234567", 1);
+            mvc.perform(delete("/api/bookings/" + booking.getId())).andExpect(status().isUnauthorized());
             mvc.perform(get("/api/bookings/" + booking.getId()).header("Authorization", token(otherUser)))
                     .andExpect(status().isForbidden());
             mvc.perform(delete("/api/bookings/" + booking.getId()).header("Authorization", token(otherUser)))
                     .andExpect(status().isForbidden());
+            assertSeatInvariant(id, 10, 1);
             mvc.perform(get("/api/bookings/" + booking.getId()).header("Authorization", token(actor)))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
             mvc.perform(delete("/api/bookings/" + booking.getId()).header("Authorization", token(actor)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
         }

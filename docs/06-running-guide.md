@@ -1,5 +1,20 @@
 # 6. Hướng dẫn chạy
 
+## Staging qua HTTPS
+
+`compose.staging.yaml` chạy độc lập với Compose phát triển. Cung cấp `TLS_CERT_DIR` chứa `fullchain.pem` và `privkey.pem` phù hợp với tên máy chủ. Cấu hình `STAGING_DB_PASSWORD`, hai khóa độc lập `JWT_SECRET` và `EMAIL_OTP_SECRET`, cùng `SMTP_HOST`, `SMTP_PORT` (mặc định 587), `SMTP_USERNAME`, `SMTP_PASSWORD` và `SMTP_FROM`. SMTP dùng xác thực và STARTTLS theo cấu hình mặc định. Nếu frontend khác origin, đặt `CORS_ALLOWED_ORIGINS` thành danh sách origin cụ thể.
+
+```powershell
+docker compose -p busbooking-staging -f compose.staging.yaml config --quiet
+docker compose -p busbooking-staging -f compose.staging.yaml up -d --build
+```
+
+Chỉ NGINX publish cổng HTTPS (mặc định 8443, cấu hình bằng `HTTPS_PORT`). PostgreSQL ở mạng dữ liệu nội bộ. NGINX chỉ chuyển tiếp `/api/`, giới hạn body 64 KiB và áp hạn mức khởi điểm 30 request/giây/IP với burst 60. Spring vẫn kiểm tra JWT, vai trò, quyền sở hữu và hạn mức xác thực riêng. Tomcat chỉ nhận thông tin chuyển tiếp từ IP cố định của NGINX, và NGINX ghi đè thông tin địa chỉ client. Nếu subnet `172.30.85.0/24` trùng mạng hiện có, cập nhật subnet, dải cấp IP động, IP gateway và regex Tomcat cùng nhau. Giữ IP cố định của gateway ngoài dải cấp IP động.
+
+Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ, gọi `GET /api/trips` và xác minh đăng ký/gửi OTP qua SMTP staging. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
+
+Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, kiểm tra đường vào HTTPS bằng chứng chỉ tạm, và quét dependency Maven cùng image backend bằng Trivy. Lỗ hổng mức HIGH hoặc CRITICAL làm job quét thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Bước kiểm tra HTTPS trong CI chỉ gọi API đọc. Luồng nhận OTP cần được kiểm tra với SMTP staging.
+
 
 ## 6.1. Các thành phần cần chạy
 

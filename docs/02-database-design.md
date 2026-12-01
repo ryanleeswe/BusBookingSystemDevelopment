@@ -18,7 +18,7 @@ Thiết kế tách các thực thể theo trách nhiệm để hạn chế trùn
 | `trips` | Lịch khởi hành cụ thể của một tuyến |
 | `bookings` | Đơn đặt vé của người dùng |
 
-> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có 16 migration liên tục V1–V16; V16 bỏ bốn index tăng tốc của V14/V15 và giữ các ràng buộc toàn vẹn. Trạng thái database đang chạy chưa được truy vấn để xác minh.
+> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source có 17 migration liên tục V1–V17. Trạng thái database đang chạy chưa được truy vấn để xác minh.
 
 ## 2.2. Sơ đồ quan hệ (ERD)
 
@@ -265,7 +265,7 @@ Các khóa `PRIMARY KEY`/`UNIQUE` tạo hoặc dựa trên index tương ứng t
 
 ## 2.6. Migration và vận hành schema
 
-Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 16 file V1–V16 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
+Flyway quản lý schema khi ứng dụng khởi động. Các mốc thay đổi trong migration V1–V17 gồm:
 
 | Migration | Nội dung đối chiếu từ migration SQL |
 |---|---|
@@ -275,6 +275,7 @@ Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, v�
 | V13 | Chuẩn hóa và kiểm soát trùng nhà xe |
 | V14 | Ràng buộc duy nhất tuyến theo cặp điểm đi/đến có hướng |
 | V15, V16 | V15 chuẩn hóa/kiểm soát biển số và thêm hai index tăng tốc; V16 bỏ bốn index tăng tốc của V14/V15, giữ toàn bộ ràng buộc toàn vẹn |
+| V17 | Thêm `role_change_audit` để lưu ID người thực hiện, ID tài khoản đích, vai trò cũ/mới và thời điểm. Mỗi dòng được ghi cùng giao dịch cập nhật quyền và giữ lại sau khi tài khoản bị xóa. |
 
 Không sửa nội dung migration đã áp dụng trên database đang sử dụng. Nếu cần thay đổi schema, tạo migration mới và kiểm tra tương thích với dữ liệu cũ.
 

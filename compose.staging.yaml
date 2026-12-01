@@ -1,0 +1,69 @@
+services:
+  gateway:
+    image: nginx:stable-alpine
+    ports:
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/nginx/staging.conf:/etc/nginx/conf.d/default.conf:ro
+      - "${TLS_CERT_DIR:?TLS_CERT_DIR_required}:/etc/nginx/tls:ro"
+    networks:
+      ingress:
+        ipv4_address: 172.30.85.2
+    depends_on:
+      - backend
+
+  backend:
+    build: .
+    user: "10001:10001"
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES: '172\.30\.85\.2'
+      SERVER_TOMCAT_REMOTEIP_REMOTE_IP_HEADER: X-Forwarded-For
+      SERVER_TOMCAT_REMOTEIP_PROTOCOL_HEADER: X-Forwarded-Proto
+      DB_URL: jdbc:postgresql://postgres:5432/busbooking_staging
+      DB_USERNAME: busbooking
+      DB_PASSWORD: ${STAGING_DB_PASSWORD:?STAGING_DB_PASSWORD_required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET_required}
+      EMAIL_OTP_SECRET: ${EMAIL_OTP_SECRET:?EMAIL_OTP_SECRET_required}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST_required}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:?SMTP_USERNAME_required}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD_required}
+      SMTP_FROM: ${SMTP_FROM:?SMTP_FROM_required}
+    networks:
+      - ingress
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: busbooking_staging
+      POSTGRES_USER: busbooking
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?STAGING_DB_PASSWORD_required}
+    volumes:
+      - staging_database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "busbooking", "-d", "busbooking_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.85.0/24
+          # Leave the gateway's fixed address outside the dynamic allocation range.
+          ip_range: 172.30.85.128/25
+  data:
+    internal: true
+
+volumes:
+  staging_database:

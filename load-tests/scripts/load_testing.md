@@ -1,5 +1,25 @@
 # Hướng dẫn kiểm thử tải BusBooking trên Kaggle CPU
 
+## Tải hỗn hợp tìm chuyến, đặt vé và hủy vé
+
+Chạy `mixed_locust.py` với một worker, trên database test riêng. Cung cấp `BUSBOOKING_TEST_JWTS` là mảng JSON chứa một token từ mỗi tài khoản USER đã xác minh và `BUSBOOKING_BOOKING_TRIP_IDS` là mảng JSON các ID chuyến `SCHEDULED` dành riêng cho bài test. Số token phải đủ cho số người dùng ảo. Fixture nên dùng các chuyến có số ghế trống ban đầu bằng sức chứa xe.
+
+```powershell
+locust -f load-tests/scripts/mixed_locust.py --host http://localhost:8085 --headless -u 8 -r 4 -t 60s --stop-timeout 20 --csv mixed --only-summary
+```
+
+Kịch bản chọn tác vụ với trọng số 3 tìm chuyến, 1 xem chi tiết và 1 đặt vé rồi hủy ngay khi đặt thành công. `409 INSUFFICIENT_SEATS` của luồng đặt vé có dòng thống kê riêng. HTTP `429`, `5xx` và lỗi bất ngờ được tính là thất bại của workload. Đọc RPS, p95/p99 và cả CSV lỗi để phân loại theo endpoint. Sau lượt chạy, đối chiếu số ghế của mỗi chuyến với sức chứa và vé `CONFIRMED`, kiểm tra không còn vé `CONFIRMED` trong fixture hỗn hợp và tạo fixture mới cho lượt tiếp theo. Ghi rõ lượt chạy đi thẳng vào backend hay qua gateway.
+
+## Kiểm tra tranh chấp ghế cuối
+
+Dùng database test riêng với một Trip `SCHEDULED` chỉ còn đúng một ghế và 2–50 tài khoản USER test độc lập. Nạp access token của các tài khoản vào biến môi trường `BUSBOOKING_TEST_JWTS` dưới dạng mảng JSON. Script dùng thư viện chuẩn Python, mở các request đồng thời và chỉ in số lượng phản hồi.
+
+```powershell
+python load-tests/scripts/last_seat_test.py --base-url http://localhost:8085 --trip-id 42
+```
+
+Thay ID bằng fixture thực tế. Với HTTPS staging, dùng hostname khớp chứng chỉ và thêm `--ca-file` nếu máy test cần CA riêng. Kết quả đạt khi có đúng một `201`, tất cả phản hồi còn lại là `409 INSUFFICIENT_SEATS` và API trả 0 ghế trống sau lượt chạy. HTTP `429`, lỗi mạng và mã lỗi khác làm lượt kiểm tra thất bại. Dùng fixture mới hoặc khôi phục dữ liệu cho mỗi lần chạy vì lượt thành công tiêu thụ ghế. Đối chiếu thêm booking `CONFIRMED` trong DB test nếu cần kiểm chứng toàn vẹn lưu trữ.
+
 ## Chuẩn bị
 
 1. Trên Windows, build backend Spring Boot từ đúng commit cần đo:
