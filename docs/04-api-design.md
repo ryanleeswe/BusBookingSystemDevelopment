@@ -1,5 +1,15 @@
 # 4. Thiết kế API
 
+## Booking lifecycle (Phase 2)
+
+`POST /api/bookings` requires `Idempotency-Key` (1–128 characters from letters, digits, `.`, `_`, `:`, `-`). Repeating the same key with the same payload returns the original booking without reducing seats again; reusing it with a different payload is rejected. The request may include `seatNumbers`; when omitted, the system picks the first available seat numbers. The number of requested seats must equal `quantity`.
+
+`GET /api/trips/{tripId}/seats` returns `capacity` and `availableSeatNumbers`. This is an informational snapshot; the booking transaction checks availability again.
+
+New bookings are `PENDING` and hold their seats for 15 minutes by default (`BOOKING_HOLD_DURATION_MINUTES`). `POST /api/bookings/{bookingId}/confirm` confirms a live hold. A scheduled job expires overdue holds and releases their seats; the interval defaults to 30 seconds (`BOOKING_HOLD_EXPIRY_SCAN_MS`).
+
+Cancellation is permitted before departure. Confirmed bookings receive a recorded refund amount under the default policy: 100% at least 24 hours before departure, 50% from 6 to less than 24 hours, and 0% inside 6 hours. Pending bookings release held seats with no refund. Refund amounts are currently recorded for business visibility only; no payment provider is connected.
+
 
 ## 4.1. Quy ước chung
 
@@ -34,6 +44,9 @@ Các mã HTTP thường gặp: `200` (đọc/cập nhật/hủy mềm thành cô
 | 12 | POST | `/api/bookings` | Booking | USER |
 | 13 | GET | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
 | 14 | DELETE | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 15 | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 16 | GET | `/api/trips/{tripId}/seats` | Trip | Public (snapshot) |
+| 14a | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
 | 15 | PUT | `/api/admin/users/{userId}/role` | Role Management | SUPER_ADMIN |
 | 16 | GET | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
 | 17 | POST | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
@@ -134,14 +147,16 @@ Dữ liệu trả về có thể chứa điểm đi/đến, thời điểm khở
 
 | API | Ý nghĩa | Quy tắc chính |
 |---|---|---|
-| `POST /api/bookings` | Tạo đặt vé | Chỉ USER; Trip tồn tại, `SCHEDULED`, quantity > 0 và đủ ghế; lưu giá tại thời điểm đặt, giảm ghế; chưa kiểm tra giờ khởi hành |
+| `POST /api/bookings` | Tạo giữ chỗ | Chỉ USER; Trip tồn tại, `SCHEDULED`, quantity > 0, đủ ghế; yêu cầu `Idempotency-Key`; lưu giá, giữ ghế với trạng thái `PENDING` và `expiresAt`; ghế có thể chọn bằng `seatNumbers` |
 | `GET /api/bookings/{bookingId}` | Xem chi tiết | USER chỉ xem Booking của mình; ADMIN/SUPER_ADMIN có thể xem Booking khác |
-| `DELETE /api/bookings/{bookingId}` | Hủy đặt vé | **Hủy nghiệp vụ**, không xóa vật lý; kiểm tra quyền, chưa `CANCELLED`, hoàn ghế không vượt capacity; chưa có cutoff theo thời gian/trạng thái Trip |
+| `POST /api/bookings/{bookingId}/confirm` | Xác nhận giữ chỗ | Chủ Booking hoặc quản trị; chỉ xác nhận `PENDING` trước khi hết hạn |
+| `DELETE /api/bookings/{bookingId}` | Hủy đặt vé | **Hủy nghiệp vụ**, không xóa vật lý; chỉ trước giờ khởi hành, trả ghế; refund ghi nhận theo chính sách giờ còn lại |
 
 Ví dụ tạo Booking:
 
 ```http
 POST /api/bookings
+Idempotency-Key: booking-request-unique-001
 Content-Type: application/json
 Authorization: Bearer <token>
 ```
@@ -151,13 +166,14 @@ Authorization: Bearer <token>
   "tripId": 5,
   "passengerName": "Nguyen Van A",
   "passengerPhone": "0901234567",
-  "quantity": 2
+  "quantity": 2,
+  "seatNumbers": [4, 5]
 }
 ```
 
-Tạo thành công: `201 Created`, response chứa thông tin Booking (mã Booking, chuyến xe, số lượng, giá, trạng thái, thời điểm đặt). Booking đã hủy có trạng thái `CANCELLED`; các Booking hợp lệ mới được tạo có trạng thái `CONFIRMED` theo hợp đồng hiện tại.
+Tạo thành công: `201 Created`, response có trạng thái `PENDING`, `expiresAt`, danh sách số ghế và `refundAmount`. Bỏ `seatNumbers` để hệ thống xếp ghế trống. Gửi lại cùng key/cùng request trả về bản ghi ban đầu; cùng key với nội dung khác bị từ chối. Trạng thái hợp lệ: `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; `PENDING` hết hạn tự trả ghế.
 
-**Tính nhất quán:** `BookingService` dùng `@Transactional`; tạo Booking khóa Trip bằng `PESSIMISTIC_WRITE`, giảm ghế bằng update có điều kiện không âm rồi lưu Booking. Hủy khóa Booking rồi Trip, kiểm tra capacity, hoàn ghế rồi đổi trạng thái. Hết ghế trả `409 INSUFFICIENT_SEATS`; Trip không `SCHEDULED`, hủy lặp hoặc không thể hoàn ghế trả `400 BUSINESS_ERROR`. Không coi mọi `409` là sự cố hạ tầng.
+**Tính nhất quán:** `BookingService` dùng `@Transactional`; tạo Booking khóa Trip bằng `PESSIMISTIC_WRITE`, kiểm tra ghế chưa giữ trong `trip_seats`, giảm ghế có điều kiện rồi lưu giữ chỗ. Unique `(trip_id, seat_no)` là bảo vệ cuối ở DB. Hủy/hết hạn khóa Booking rồi Trip, trả ghế và xóa giữ ghế trong cùng transaction. Hết ghế trả `409 INSUFFICIENT_SEATS`; lỗi nghiệp vụ khác theo handler hiện hành.
 
 ### 4.3.5. Role Management
 
@@ -194,8 +210,8 @@ Ví dụ tạo/cập nhật Trip:
 ```
 
 - Route và Vehicle phải tồn tại và có trạng thái phù hợp. Thời điểm đến sau thời điểm đi; giá không âm và vừa giới hạn `NUMERIC(12,2)`.
-- Cập nhật Trip đã có Booking phải bảo toàn Booking hiện có, giá lịch sử và số ghế hợp lệ. Nếu thay phương tiện, số ghế khả dụng cần tính theo sức chứa mới trừ số ghế của Booking `CONFIRMED`.
-- Chính sách hủy Trip hiện tại: chỉ hủy chuyến `SCHEDULED` không còn Booking `CONFIRMED`; các trạng thái/xung đột khác trả `409 TRIP_CONFLICT`. Hủy lặp chuyến đã `CANCELLED` có thể trả `200` với trạng thái hiện tại.
+- Cập nhật Trip đã có Booking phải bảo toàn Booking hiện có, giá lịch sử và số ghế hợp lệ. Nếu thay phương tiện, số ghế khả dụng tính theo sức chứa mới trừ số ghế `PENDING` và `CONFIRMED`.
+- Chỉ hủy chuyến `SCHEDULED` không còn booking giữ chỗ `PENDING` hoặc booking `CONFIRMED`; các trạng thái/xung đột khác trả `409 TRIP_CONFLICT`. Hủy lặp chuyến đã `CANCELLED` có thể trả `200` với trạng thái hiện tại.
 - **Không có** API Admin xem Booking riêng theo ID hoặc sửa tùy ý trạng thái Booking: dùng `GET /api/bookings/{bookingId}` và `DELETE /api/bookings/{bookingId}` có sẵn, để không bypass nghiệp vụ hoàn ghế.
 - Chưa có workflow hoàn tiền, hủy hàng loạt Booking hoặc thông báo hủy chuyến. Đây là giới hạn nghiệp vụ của Pha 1.
 

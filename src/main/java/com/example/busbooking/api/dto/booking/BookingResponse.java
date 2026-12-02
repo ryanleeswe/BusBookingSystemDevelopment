@@ -3,6 +3,7 @@ package com.example.busbooking.api.dto.booking;
 import com.example.busbooking.domain.enums.BookingStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record BookingResponse(
         Long id, 
@@ -14,5 +15,8 @@ public record BookingResponse(
         BigDecimal unitPrice,
         BigDecimal totalAmount, 
         BookingStatus status, 
-        LocalDateTime bookedAt) {
+        LocalDateTime bookedAt,
+        LocalDateTime expiresAt,
+        List<Integer> seatNumbers,
+        BigDecimal refundAmount) {
 }

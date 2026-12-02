@@ -26,10 +26,18 @@ public class BookingController {
 
     @PostMapping("/bookings")
     public ResponseEntity<BookingResponse> create(@Valid @RequestBody BookingRequest request,
+                                                   @RequestHeader("Idempotency-Key") String idempotencyKey,
                                                    Authentication authentication) {
         Long userId = userId(authentication);
         return ResponseEntity.status(201).body(mapper.toResponse(bookingService.create(
-                userId, request.tripId(), request.passengerName(), request.passengerPhone(), request.quantity())));
+                userId, request.tripId(), request.passengerName(), request.passengerPhone(), request.quantity(),
+                request.seatNumbers(), idempotencyKey)));
+    }
+
+    @PostMapping("/bookings/{bookingId}/confirm")
+    @io.swagger.v3.oas.annotations.Operation(summary = "Confirm a pending seat hold before it expires")
+    public BookingResponse confirm(@PathVariable Long bookingId, Authentication authentication) {
+        return mapper.toResponse(bookingService.confirm(userId(authentication), isAdmin(authentication), bookingId));
     }
 
     @GetMapping("/bookings/{bookingId}")

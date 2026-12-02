@@ -64,7 +64,7 @@ src/main/java/com/example/busbooking/
 | Thành phần | Công nghệ và cách sử dụng |
 |---|---|
 | Backend | **Java 21, Spring Boot**, build/chạy bằng Maven Wrapper |
-| Database | **PostgreSQL + Spring Data JPA**; **Flyway V1–V16** quản lý phiên bản schema |
+| Database | **PostgreSQL + Spring Data JPA**; **Flyway V1–V17** quản lý phiên bản schema |
 | Bảo mật | **Spring Security, JWT, BCrypt**, email OTP; phân quyền theo vai trò |
 | Tích hợp | **SMTP** gửi OTP; **Mailpit** hỗ trợ kiểm tra email khi phát triển |
 | API và kiểm thử | REST/JSON, Springdoc OpenAPI/Swagger, JUnit, Mockito, Locust |
@@ -111,7 +111,8 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 ### Gợi ý cải tiến cho Pha 2
 
 - **PostgreSQL và tìm kiếm chuyến xe:** Truy vấn hiện trả về toàn bộ danh sách, còn một số index tăng tốc đã được hoãn ở V16; nên phân tích bằng `EXPLAIN ANALYZE` trên dữ liệu đại diện để chọn index phù hợp và bổ sung phân trang.
-- **Booking đồng thời:** Pha 1 đã có transaction, khóa bi quan và cập nhật ghế có điều kiện; khi tải lớn, cần đo thời gian chờ khóa để tối ưu thời gian giữ khóa, timeout và connection pool. Cân nhắc cơ chế idempotency để tránh tạo booking lặp khi client gửi lại yêu cầu.
+- **Booking đồng thời:** Booking giữ chỗ và đặt ghế đã dùng transaction, khóa bi quan, ràng buộc unique theo chuyến/ghế và `Idempotency-Key`; khi tải lớn, tiếp tục đo thời gian chờ khóa, timeout và connection pool.
+- **Booking (đã bổ sung):** Booking có state machine `PENDING → CONFIRMED → CANCELLED` và `PENDING → EXPIRED`; ghế được giữ 15 phút mặc định, sau đó scheduler hoàn ghế. `POST /api/bookings` yêu cầu `Idempotency-Key`; có thể gửi `seatNumbers` hoặc để hệ thống tự xếp ghế. Chính sách hủy mặc định: hoàn 100% trước giờ chạy từ 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau giờ khởi hành. Đây là số tiền hoàn nghiệp vụ, chưa tích hợp cổng thanh toán. Chi tiết xem [API design](docs/04-api-design.md).
 - **Redis Cache cho API đọc:** Các lượt đọc lặp lại có thể làm tăng tải PostgreSQL; cân nhắc cache địa điểm và kết quả tìm chuyến với TTL, cơ chế vô hiệu hóa khi dữ liệu thay đổi. Số ghế khi đặt vé vẫn phải được kiểm tra và cập nhật tại database trong transaction.
 - **Monitoring và logging:** Spring Boot Actuator/Micrometer cung cấp health, HTTP latency/error và HikariCP pool metrics; `busbooking.lock.wait` đo thời gian lấy khóa bi quan cho booking/trip. Mỗi HTTP request có `X-Request-Id`, được ghi cùng method/path/status/duration; log không ghi query string, body, headers, danh tính hay thông điệp exception. Endpoint monitoring chỉ expose `health` và `metrics`; cần giới hạn truy cập bằng network/reverse proxy khi triển khai.
 - **Mở rộng, Docker và CI/CD:** Trên nền Dockerfile/Compose hiện có, chuẩn hóa cấu hình triển khai, bổ sung health check cho backend và pipeline kiểm thử, build image, triển khai. Trước khi chạy nhiều backend instance, cần đưa bộ đếm rate limit đang lưu trong bộ nhớ sang cơ chế dùng chung.

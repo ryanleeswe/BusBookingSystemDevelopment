@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import java.util.concurrent.*;
 
@@ -49,6 +50,7 @@ class TripBookingIntegrationTest {
     private Long routeId;
     private Long vehicleId;
     private Long tripId;
+    private LocalDate departureDate;
 
     @BeforeEach
     void seed() {
@@ -72,7 +74,8 @@ class TripBookingIntegrationTest {
                 INSERT INTO vehicles (operator_id, license_plate, vehicle_type, seat_capacity, status)
                 VALUES (?, ?, 'SLEEPER', 10, 'ACTIVE') RETURNING id
                 """, Long.class, operatorId, ("T-" + suffix.substring(0, Math.min(17, suffix.length()))).toUpperCase());
-        tripId = insertTrip(LocalDateTime.of(2026, 10, 25, 8, 0), 4, "SCHEDULED");
+        departureDate = LocalDate.now().plusDays(30);
+        tripId = insertTrip(departureDate.atTime(8, 0), 4, "SCHEDULED");
     }
 
     @AfterEach
@@ -89,17 +92,19 @@ class TripBookingIntegrationTest {
     @Test
     @Order(1)
     void tripSearchSupportsFiltersWholeDateAndDetailedResponse() throws Exception {
-        insertTrip(LocalDateTime.of(2026, 10, 25, 23, 59), 3, "SCHEDULED");
-        insertTrip(LocalDateTime.of(2026, 10, 26, 0, 0), 2, "SCHEDULED");
+        insertTrip(departureDate.atTime(23, 59), 3, "SCHEDULED");
+        insertTrip(departureDate.plusDays(1).atStartOfDay(), 2, "SCHEDULED");
 
         MvcResult result = mvc.perform(get("/api/trips")
                         .param("originId", originId.toString())
                         .param("destinationId", destinationId.toString())
-                        .param("departureDate", "2026-10-25"))
+                        .param("departureDate", departureDate.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].departureTime").value("2026-10-25T08:00:00"))
-                .andExpect(jsonPath("$[1].departureTime").value("2026-10-25T23:59:00"))
+                .andExpect(jsonPath("$[0].departureTime").value(departureDate.atTime(8, 0)
+                        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))))
+                .andExpect(jsonPath("$[1].departureTime").value(departureDate.atTime(23, 59)
+                        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))))
                 .andExpect(jsonPath("$[0].route.origin").value(org.hamcrest.Matchers.startsWith("Origin " + fixture)))
                 .andExpect(jsonPath("$[0].route.destination").value(org.hamcrest.Matchers.startsWith("Destination " + fixture)))
                 .andExpect(jsonPath("$[0].vehicle.vehicleType").value("SLEEPER"))
@@ -136,13 +141,14 @@ class TripBookingIntegrationTest {
                 """.formatted(tripId);
 
         MvcResult created = mvc.perform(post("/api/bookings").header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tripId").value(tripId))
                 .andExpect(jsonPath("$.quantity").value(2))
                 .andExpect(jsonPath("$.unitPrice").value(150000.00))
                 .andExpect(jsonPath("$.totalAmount").value(300000.00))
-                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.bookingCode").value(org.hamcrest.Matchers.hasLength(23)))
                 .andReturn();
         BookingResponse booking = json.readValue(created.getResponse().getContentAsString(), BookingResponse.class);
@@ -175,10 +181,12 @@ class TripBookingIntegrationTest {
                         .contentType(APPLICATION_JSON).content(body))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/bookings").header("Authorization", "Bearer " + jwt.issue(userId).value())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(APPLICATION_JSON).content(body.replace("\"quantity\":1", "\"quantity\":0")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
         String tooMany = body.replace("\"quantity\":1", "\"quantity\":5");
         mvc.perform(post("/api/bookings").header("Authorization", "Bearer " + jwt.issue(userId).value())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(APPLICATION_JSON).content(tooMany))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("INSUFFICIENT_SEATS"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bookings WHERE trip_id = ?", Long.class, tripId)).isZero();
@@ -196,6 +204,7 @@ class TripBookingIntegrationTest {
         try {
             Callable<Integer> request = () -> mvc.perform(post("/api/bookings")
                             .header("Authorization", "Bearer " + jwt.issue(userId).value())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                             .contentType(APPLICATION_JSON).content(body))
                     .andReturn().getResponse().getStatus();
             Future<Integer> first = pool.submit(request);

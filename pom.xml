@@ -124,11 +124,15 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <!-- Keep the test classpath on the command line. The manifest-only
+                         classpath can place dependency resources ahead of test resources
+                         on Windows, causing Mockito to ignore its test MockMaker override. -->
+                    <useManifestOnlyJar>false</useManifestOnlyJar>
                     <!-- Force UTC in the forked test JVM so PostgreSQL JDBC driver does not
                          send Asia/Saigon (the Windows host timezone) as a startup parameter.
                          The test PostgreSQL container only includes Asia/Ho_Chi_Minh, not the
                          legacy Asia/Saigon alias, so Flyway fails to connect without this. -->
-                    <argLine>-Duser.timezone=UTC</argLine>
+                    <argLine>-Duser.timezone=UTC -Djdk.net.URLClassPath.disableClassPathURLCheck=true -XX:+EnableDynamicAgentLoading</argLine>
                 </configuration>
             </plugin>
         </plugins>

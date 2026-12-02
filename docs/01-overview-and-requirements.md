@@ -78,13 +78,15 @@ Các mã **FR** mô tả khả năng nghiệp vụ, **không tương ứng một
 
 ### 1.4.3. Đặt vé và lịch sử booking
 
-**FR-11 - Tạo booking.** `USER` đã xác thực có thể đặt số lượng vé hợp lệ cho một chuyến, cung cấp thông tin hành khách. Hệ thống lưu giá tại thời điểm đặt, tổng tiền, mã booking và trạng thái.
+**FR-11 - Tạo booking.** `USER` đã xác thực có thể giữ số lượng ghế hợp lệ cho chuyến, cung cấp thông tin hành khách và `Idempotency-Key`. Hệ thống lưu giá tại thời điểm đặt, tổng tiền, mã booking và hạn giữ chỗ.
 
 **FR-12 - Kiểm tra khả năng đặt vé.** Hệ thống phải kiểm tra chuyến có đủ điều kiện phục vụ và đủ số ghế; từ chối khi số lượng yêu cầu vượt số ghế có thể bán. Thao tác đồng thời không được làm phát sinh tình trạng bán vượt sức chứa.
 
+Người dùng xem số ghế cụ thể còn trống qua `GET /api/trips/{tripId}/seats`; danh sách trả về chỉ là snapshot, lúc đặt hệ thống kiểm tra lại trong transaction.
+
 **FR-13 - Xem booking.** `USER` xem danh sách booking của mình và thông tin chi tiết booking được phép truy cập. `ADMIN`/`SUPER_ADMIN` được xem booking theo phạm vi quản trị.
 
-**FR-14 - Hủy booking.** Chủ booking hoặc `ADMIN`/`SUPER_ADMIN` được hủy booking chưa `CANCELLED` khi ghế có thể hoàn mà không vượt capacity xe; cập nhật trạng thái và hoàn ghế trong cùng giao dịch. Hiện chưa có hạn hủy theo giờ khởi hành hoặc trạng thái Trip; hủy lặp trả `400 BUSINESS_ERROR`.
+**FR-14 - Hủy booking.** Chủ booking hoặc `ADMIN`/`SUPER_ADMIN` được hủy booking còn hiệu lực trước giờ khởi hành; cập nhật trạng thái, tiền hoàn nghiệp vụ và hoàn ghế trong cùng giao dịch theo cancellation policy.
 
 ### 1.4.4. Quản trị danh mục và vận hành
 
@@ -112,11 +114,13 @@ Các mã **FR** mô tả khả năng nghiệp vụ, **không tương ứng một
 | **BR-06** | Nhà xe, phương tiện, tuyến đường và chuyến phải tham chiếu dữ liệu hợp lệ; việc đổi trạng thái hoặc định danh có thể bị từ chối khi dữ liệu đang được sử dụng. |
 | **BR-07** | Tuyến đường không được có điểm đi trùng điểm đến; cặp `(điểm đi, điểm đến)` có hướng phải tuân thủ ràng buộc duy nhất của hệ thống. |
 | **BR-08** | Sức chứa phương tiện phải lớn hơn 0; chuyến xe có tuyến đường, phương tiện, thời gian và giá vé hợp lệ. |
-| **BR-09** | Booking chỉ được tạo cho Trip tồn tại, trạng thái `SCHEDULED`, quantity > 0 và đủ ghế; hiện chưa kiểm tra thời điểm khởi hành, nên Trip quá giờ nhưng còn `SCHEDULED` vẫn có thể được đặt. |
+| **BR-09** | Booking chỉ được tạo cho Trip tồn tại, trạng thái `SCHEDULED`, giờ khởi hành ở tương lai, quantity > 0 và đủ ghế. |
 | **BR-10** | Tạo booking và cập nhật số ghế phải nhất quán trong cùng giao dịch, kể cả khi có yêu cầu đồng thời. |
 | **BR-11** | Booking lưu `unitPrice` và `totalAmount` tại thời điểm đặt, không tự động đổi theo giá Trip sau đó. |
-| **BR-12** | Hủy booking phải có quyền truy cập, booking chưa `CANCELLED` và hoàn ghế không vượt capacity; cập nhật trạng thái/ghế nguyên tử. Hủy lặp trả `400 BUSINESS_ERROR`, không hoàn ghế thêm; chưa có cutoff theo thời gian/trạng thái Trip. |
-| **BR-13** | Hủy Trip ở Pha 1 là hủy mềm; chỉ cho hủy Trip `SCHEDULED` không có booking `CONFIRMED`. Không tự động hoàn tiền hoặc hủy hàng loạt booking. |
+| **BR-12** | State machine booking cho phép `PENDING → CONFIRMED/CANCELLED/EXPIRED` và `CONFIRMED → CANCELLED`; các chuyển trạng thái khác bị từ chối. |
+| **BR-13** | Giữ chỗ `PENDING` mặc định 15 phút; scheduler hết hạn sẽ trả ghế. Hủy trước giờ chạy theo policy mặc định 100% nếu còn ít nhất 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau khi xe khởi hành. |
+| **BR-16** | Mỗi ghế trong chuyến chỉ được một booking giữ/xác nhận; DB có unique `(trip_id, seat_no)`. `Idempotency-Key` cùng payload không tạo booking hoặc trừ ghế lặp lại. |
+| **BR-17** | Trip chỉ được hủy mềm khi không có giữ chỗ `PENDING` hoặc booking `CONFIRMED`; hủy lặp không tạo tác động phụ. |
 | **BR-14** | Không xóa vật lý nhà xe, địa điểm, phương tiện và tuyến đường qua API quản trị Pha 1. |
 | **BR-15** | Chức năng đăng ký công khai không cho phép tự chỉ định role `ADMIN` hay `SUPER_ADMIN`; API quản lý role không cấp `SUPER_ADMIN`. |
 

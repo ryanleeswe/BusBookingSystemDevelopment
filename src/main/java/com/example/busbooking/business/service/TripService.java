@@ -54,11 +54,14 @@ public class TripService {
         int availableSeats = current.getAvailableSeats();
         if (!current.getVehicleId().equals(command.vehicleId())) {
             // Booking creation/cancellation takes this same trip lock before changing seats/status.
-            long confirmedSeats = bookingRepository.countConfirmedSeats(tripId);
-            if (confirmedSeats > vehicle.seatCapacity()) {
-                throw new TripConflictException("Vehicle capacity is smaller than confirmed booked seats");
+            long heldOrConfirmedSeats = bookingRepository.countConfirmedSeats(tripId);
+            if (heldOrConfirmedSeats > vehicle.seatCapacity()) {
+                throw new TripConflictException("Vehicle capacity is smaller than held and confirmed seats");
             }
-            availableSeats = vehicle.seatCapacity() - (int) confirmedSeats;
+            if (bookingRepository.maxSeatNumberForTrip(tripId) > vehicle.seatCapacity()) {
+                throw new TripConflictException("Vehicle capacity is smaller than an assigned seat number");
+            }
+            availableSeats = vehicle.seatCapacity() - (int) heldOrConfirmedSeats;
         }
         return tripRepository.save(new Trip(tripId, command.routeId(), command.vehicleId(),
                 command.departureTime(), command.arrivalTime(), command.price(), availableSeats, current.getStatus()));
@@ -74,9 +77,9 @@ public class TripService {
         Trip current = lockedTrip(tripId);
         if (current.getStatus() == TripStatus.CANCELLED) return current;
         requireScheduled(current);
-        // Phase 1 policy: refunds and mass booking cancellation require business approval.
+        // Held and confirmed reservations both prevent a trip from being cancelled.
         if (bookingRepository.countConfirmedSeats(tripId) > 0) {
-            throw new TripConflictException("Trip has confirmed bookings and cannot be cancelled");
+            throw new TripConflictException("Trip has held or confirmed bookings and cannot be cancelled");
         }
         return tripRepository.save(new Trip(tripId, current.getRouteId(), current.getVehicleId(),
                 current.getDepartureTime(), current.getArrivalTime(), current.getPrice(),
@@ -130,5 +133,16 @@ public class TripService {
                                 "Trip not found with id: " + tripId
                         )
                 );
+    }
+
+    @Transactional(readOnly = true)
+    public List<Integer> availableSeatNumbers(Trip trip) {
+        Long tripId = trip.getId();
+        if (trip.getStatus() != TripStatus.SCHEDULED || trip.getDepartureTime() == null
+                || !trip.getDepartureTime().isAfter(java.time.LocalDateTime.now())) return List.of();
+        if (trip.getVehicle() == null) return List.of();
+        var occupied = new java.util.HashSet<>(bookingRepository.findSeatNumbersForTrip(tripId));
+        return java.util.stream.IntStream.rangeClosed(1, trip.getVehicle().seatCapacity())
+                .filter(seat -> !occupied.contains(seat)).boxed().toList();
     }
 }

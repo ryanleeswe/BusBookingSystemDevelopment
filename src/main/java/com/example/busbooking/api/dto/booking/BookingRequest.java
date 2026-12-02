@@ -3,11 +3,13 @@ package com.example.busbooking.api.dto.booking;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import java.util.List;
 
 public record BookingRequest(
         @NotNull Long tripId,
         @NotBlank String passengerName,
         @NotBlank String passengerPhone,
-        @Min(1) int quantity
+        @Min(1) int quantity,
+        List<Integer> seatNumbers
 ) {
 }

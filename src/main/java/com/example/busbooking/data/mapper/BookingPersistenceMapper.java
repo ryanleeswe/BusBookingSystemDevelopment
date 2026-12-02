@@ -10,7 +10,8 @@ public class BookingPersistenceMapper {
         return entity == null ? null : new Booking(entity.getId(), entity.getBookingCode(),
                 entity.getUserId(), entity.getTripId(), entity.getPassengerName(),
                 entity.getPassengerPhone(), entity.getQuantity(), entity.getUnitPrice(),
-                entity.getTotalAmount(), entity.getStatus(), entity.getBookedAt());
+                entity.getTotalAmount(), entity.getStatus(), entity.getBookedAt(), entity.getExpiresAt(),
+                entity.getRefundAmount(), entity.getIdempotencyKey(), entity.getRequestFingerprint(), null);
     }
 
     public BookingEntity toEntity(Booking booking) {
@@ -22,6 +23,7 @@ public class BookingPersistenceMapper {
         } catch (ReflectiveOperationException exception) {
             throw new IllegalStateException("Unable to create booking entity", exception);
         }
+        entity.setId(booking.getId());
         entity.setBookingCode(booking.getBookingCode());
         entity.setUserId(booking.getUserId());
         entity.setTripId(booking.getTripId());
@@ -32,6 +34,10 @@ public class BookingPersistenceMapper {
         entity.setTotalAmount(booking.getTotalAmount());
         entity.setStatus(booking.getStatus());
         entity.setBookedAt(booking.getBookedAt());
+        entity.setExpiresAt(booking.getExpiresAt());
+        entity.setRefundAmount(booking.getRefundAmount());
+        entity.setIdempotencyKey(booking.getIdempotencyKey());
+        entity.setRequestFingerprint(booking.getRequestFingerprint());
         return entity;
     }
 }

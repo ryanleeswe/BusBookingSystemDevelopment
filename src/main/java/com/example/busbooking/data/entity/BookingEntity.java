@@ -32,6 +32,14 @@ public class BookingEntity {
     private BookingStatus status;
     @Column(name = "booked_at", nullable = false)
     private LocalDateTime bookedAt;
+    @Column(name = "expires_at")
+    private LocalDateTime expiresAt;
+    @Column(name = "refund_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal refundAmount = BigDecimal.ZERO;
+    @Column(name = "idempotency_key", length = 128)
+    private String idempotencyKey;
+    @Column(name = "request_fingerprint", length = 64)
+    private String requestFingerprint;
 
     public BookingEntity() {}
 
@@ -46,8 +54,13 @@ public class BookingEntity {
     public BigDecimal getTotalAmount() { return totalAmount; }
     public BookingStatus getStatus() { return status; }
     public LocalDateTime getBookedAt() { return bookedAt; }
+    public LocalDateTime getExpiresAt() { return expiresAt; }
+    public BigDecimal getRefundAmount() { return refundAmount; }
+    public String getIdempotencyKey() { return idempotencyKey; }
+    public String getRequestFingerprint() { return requestFingerprint; }
 
     public void setBookingCode(String bookingCode) { this.bookingCode = bookingCode; }
+    public void setId(Long id) { this.id = id; }
     public void setUserId(Long userId) { this.userId = userId; }
     public void setTripId(Long tripId) { this.tripId = tripId; }
     public void setPassengerName(String passengerName) { this.passengerName = passengerName; }
@@ -57,4 +70,8 @@ public class BookingEntity {
     public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }
     public void setStatus(BookingStatus status) { this.status = status; }
     public void setBookedAt(LocalDateTime bookedAt) { this.bookedAt = bookedAt; }
+    public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
+    public void setRefundAmount(BigDecimal refundAmount) { this.refundAmount = refundAmount; }
+    public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+    public void setRequestFingerprint(String requestFingerprint) { this.requestFingerprint = requestFingerprint; }
 }

@@ -18,7 +18,7 @@ Thiết kế tách các thực thể theo trách nhiệm để hạn chế trùn
 | `trips` | Lịch khởi hành cụ thể của một tuyến |
 | `bookings` | Đơn đặt vé của người dùng |
 
-> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có 16 migration liên tục V1–V16; V16 bỏ bốn index tăng tốc của V14/V15 và giữ các ràng buộc toàn vẹn. Trạng thái database đang chạy chưa được truy vấn để xác minh.
+> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có migration V1–V17; V17 bổ sung vòng đời booking, idempotency và ghế theo chuyến. Trạng thái database đang chạy chưa được truy vấn để xác minh.
 
 ## 2.2. Sơ đồ quan hệ (ERD)
 
@@ -230,15 +230,21 @@ Khi xác minh thành công, challenge được xóa và `users.email_verified` �
 | `total_amount` | DECIMAL(12,2) | Tổng tiền tại thời điểm đặt |
 | `status` | VARCHAR(30) | Trạng thái đặt vé |
 | `booked_at` | TIMESTAMP | Thời điểm đặt |
+| `expires_at` | TIMESTAMP | Hạn hết giữ chỗ của booking `PENDING` |
+| `refund_amount` | DECIMAL(12,2) | Số tiền hoàn theo policy, chưa phải giao dịch thanh toán |
+| `idempotency_key` | VARCHAR(128) | Khóa chống tạo booking trùng theo người dùng |
+| `request_fingerprint` | VARCHAR(64) | SHA-256 của payload canonical để phát hiện dùng lại key sai payload |
 
 Giữ `unit_price` và `total_amount` trong booking để không làm thay đổi lịch sử thanh toán khi giá của chuyến thay đổi.
+
+**`trip_seats` (V17)** lưu các ghế đang giữ/đã xác nhận; mỗi hàng tham chiếu chuyến, số ghế và booking. PK `(trip_id, seat_no)` ngăn giữ cùng ghế hai lần. Khi booking bị hủy/hết hạn, hàng ghế bị xóa trong cùng transaction; booking cũ `CONFIRMED` được backfill số ghế ổn định theo thời điểm đặt.
 
 ## 2.4. Ràng buộc toàn vẹn
 
 | Nhóm | Quy tắc đáng chú ý |
 |---|---|
 | Khóa chính/ngoại | Liên kết đúng các bảng như ERD; `email_verifications.user_id` đồng thời là PK và FK |
-| Duy nhất | `roles.name`, `users.email`, `vehicles.license_plate`, `bookings.booking_code` |
+| Duy nhất | `roles.name`, `users.email`, `vehicles.license_plate`, `bookings.booking_code`, `(trip_id, seat_no)` trong `trip_seats`; `(user_id, idempotency_key)` cho key không null |
 | Một SUPER_ADMIN | Theo tài liệu migration V11, `uk_users_single_super_admin` giới hạn tối đa một tài khoản thuộc vai trò này, kể cả tài khoản `INACTIVE` |
 | Nhà xe (V13) | Tên/email được kiểm soát trùng sau chuẩn hóa |
 | Địa điểm (V12) | Bộ ba `(name, province, address)` duy nhất theo so sánh không phân biệt hoa/thường |
@@ -265,7 +271,7 @@ Các khóa `PRIMARY KEY`/`UNIQUE` tạo hoặc dựa trên index tương ứng t
 
 ## 2.6. Migration và vận hành schema
 
-Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 16 file V1–V16 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
+Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 17 file V1–V17 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
 
 | Migration | Nội dung đối chiếu từ migration SQL |
 |---|---|
@@ -275,6 +281,7 @@ Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, v�
 | V13 | Chuẩn hóa và kiểm soát trùng nhà xe |
 | V14 | Ràng buộc duy nhất tuyến theo cặp điểm đi/đến có hướng |
 | V15, V16 | V15 chuẩn hóa/kiểm soát biển số và thêm hai index tăng tốc; V16 bỏ bốn index tăng tốc của V14/V15, giữ toàn bộ ràng buộc toàn vẹn |
+| V17 | Booking `PENDING/CONFIRMED/CANCELLED/EXPIRED`, hạn giữ chỗ, số tiền hoàn, idempotency key/fingerprint, bảng `trip_seats` và backfill ghế cho booking xác nhận cũ |
 
 Không sửa nội dung migration đã áp dụng trên database đang sử dụng. Nếu cần thay đổi schema, tạo migration mới và kiểm tra tương thích với dữ liệu cũ.
 

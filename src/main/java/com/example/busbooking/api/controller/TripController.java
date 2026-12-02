@@ -1,6 +1,7 @@
 package com.example.busbooking.api.controller;
 
 import com.example.busbooking.api.dto.trip.TripResponse;
+import com.example.busbooking.api.dto.trip.TripSeatsResponse;
 import com.example.busbooking.api.mapper.TripDtoMapper;
 import com.example.busbooking.business.service.TripService;
 import com.example.busbooking.domain.model.Trip;
@@ -51,5 +52,13 @@ public class TripController {
         return ResponseEntity.ok(
                 tripDtoMapper.toResponse(trip)
         );
+    }
+
+    @GetMapping("/{tripId}/seats")
+    public ResponseEntity<TripSeatsResponse> getAvailableSeats(@PathVariable Long tripId) {
+        Trip trip = tripService.getTripById(tripId);
+        int capacity = trip.getVehicle() == null ? 0 : trip.getVehicle().seatCapacity();
+        return ResponseEntity.ok(new TripSeatsResponse(tripId, capacity,
+                tripService.availableSeatNumbers(trip)));
     }
 }
