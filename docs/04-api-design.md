@@ -119,16 +119,16 @@ Content-Type: application/json
 | API | Bộ lọc / tham số | Ý nghĩa |
 |---|---|---|
 | `GET /api/locations` | `q` (tùy chọn) | Danh sách Location để lấy ID và tìm chuyến |
-| `GET /api/trips` | `originId`, `destinationId`, `departureDate` | Tìm kiếm các chuyến xe; ngày có dạng `YYYY-MM-DD` |
+| `GET /api/trips` | `originId`, `destinationId`, `departureDate`, `page`, `size` | Tìm chuyến có phân trang; ngày `YYYY-MM-DD`, page bắt đầu từ 0 |
 | `GET /api/trips/{tripId}` | `tripId` | Chi tiết một chuyến xe |
 
 Ví dụ:
 
 ```http
-GET /api/trips?originId=1&destinationId=2&departureDate=2026-11-10
+GET /api/trips?originId=1&destinationId=2&departureDate=2026-11-10&page=0&size=20
 ```
 
-Dữ liệu trả về có thể chứa điểm đi/đến, thời điểm khởi hành, giá, ghế còn lại, phương tiện, nhà xe và trạng thái; **tên trường và cấu trúc lồng nhau theo `TripResponse` thực tế trong OpenAPI**. Tài liệu cũ có các ví dụ `TripResponse` không đồng nhất giữa list/detail, nên không coi các ví dụ đó là schema chính thức.
+Dữ liệu trả về vẫn là mảng `TripResponse`. Metadata phân trang nằm trong response headers `X-Page-Number`, `X-Page-Size`, `X-Total-Elements`, `X-Total-Pages`, `X-First-Page` và `X-Last-Page`. Mặc định `page=0`, `size=20`; `size` hợp lệ từ 1 đến 100. `totalPages` bằng 0 khi không có kết quả. Thứ tự ổn định theo giờ khởi hành rồi ID chuyến.
 
 ### 4.3.4. Booking
 
@@ -175,7 +175,7 @@ Chỉ chấp nhận `USER` hoặc `ADMIN`. Nâng từ USER lên ADMIN yêu cầu
 
 | API | Tham số / dữ liệu | Quy tắc chính |
 |---|---|---|
-| `GET /api/admin/trips` | `routeId`, `status`, `departureDate` (tùy chọn) | Xem chuyến ở các trạng thái cho quản trị |
+| `GET /api/admin/trips` | `routeId`, `status`, `departureDate`, `page`, `size` (tùy chọn) | Xem chuyến ở các trạng thái cho quản trị, có phân trang; chung quy tắc page/size và headers như `GET /api/trips` |
 | `POST /api/admin/trips` | `routeId`, `vehicleId`, `departureTime`, `arrivalTime`, `price` | Tạo `SCHEDULED`, số ghế ban đầu theo capacity xe |
 | `PUT /api/admin/trips/{tripId}` | Các trường Trip tương ứng | Chỉ cập nhật chuyến `SCHEDULED`; áp dụng kiểm tra đổi xe/sức chứa |
 | `DELETE /api/admin/trips/{tripId}` | `tripId` | Hủy mềm Trip; không xóa DB record |

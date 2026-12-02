@@ -172,7 +172,7 @@ Swagger có thể bị tắt ngoài profile `dev`/`test` nếu chưa bật `API_
 1. `POST /api/auth/register` — đăng ký một email thử nghiệm; chưa nhận JWT.
 2. Mở Mailpit hoặc hộp thư đã cấu hình để lấy OTP; gọi `POST /api/auth/verify-email`.
 3. `POST /api/auth/login` — nhận JWT, dùng Swagger **Authorize** với Bearer token.
-4. `GET /api/auth/me`, `GET /api/locations`, `GET /api/trips` — kiểm tra xác thực và dữ liệu công khai.
+4. `GET /api/auth/me`, `GET /api/locations`, `GET /api/trips?page=0&size=20` — kiểm tra xác thực và dữ liệu công khai; API chuyến trả metadata trang qua các header `X-Page-*` và `X-Total-*`.
 5. `POST /api/bookings` — tạo booking cho chuyến còn ghế; kiểm tra xem/hủy booking theo quyền.
 6. Dùng tài khoản có quyền phù hợp để thử API quản trị; `USER` không được truy cập endpoint chỉ dành cho `ADMIN`/`SUPER_ADMIN`.
 

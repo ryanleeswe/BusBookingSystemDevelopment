@@ -1,15 +1,21 @@
 package com.example.busbooking.api.controller;
 
 import com.example.busbooking.api.dto.trip.*;
+import com.example.busbooking.api.headers.PaginationHeaders;
 import com.example.busbooking.api.mapper.TripDtoMapper;
+import com.example.busbooking.business.command.PageQuery;
 import com.example.busbooking.business.service.TripService;
 import com.example.busbooking.domain.enums.TripStatus;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import java.net.URI;
 import java.time.LocalDate;
@@ -28,12 +34,26 @@ public class AdminTripController {
     }
 
     @GetMapping
-    @Operation(summary = "List trips in all states with optional admin filters")
-    public List<TripResponse> list(@RequestParam(required = false) Long routeId,
+    @Operation(summary = "List trips in all states with optional admin filters and database pagination")
+    @ApiResponse(responseCode = "200", description = "Trip list with pagination metadata in response headers",
+            headers = {
+                    @Header(name = "X-Page-Number", description = "Zero-based page index", schema = @Schema(type = "integer")),
+                    @Header(name = "X-Page-Size", description = "Requested page size", schema = @Schema(type = "integer")),
+                    @Header(name = "X-Total-Elements", description = "Total matching trips", schema = @Schema(type = "integer", format = "int64")),
+                    @Header(name = "X-Total-Pages", description = "Total pages; zero when there are no matches", schema = @Schema(type = "integer", format = "int64")),
+                    @Header(name = "X-First-Page", description = "Whether this is the first page", schema = @Schema(type = "boolean")),
+                    @Header(name = "X-Last-Page", description = "Whether this is the last page", schema = @Schema(type = "boolean"))
+            })
+    public ResponseEntity<List<TripResponse>> list(@RequestParam(required = false) Long routeId,
                                   @RequestParam(required = false) TripStatus status,
                                   @RequestParam(required = false)
-                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate departureDate) {
-        return service.listForAdmin(routeId, status, departureDate).stream().map(mapper::toResponse).toList();
+                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate departureDate,
+                                  @RequestParam(defaultValue = "0") int page,
+                                  @RequestParam(defaultValue = "20") int size) {
+        var result = service.listForAdmin(routeId, status, departureDate, new PageQuery(page, size));
+        List<TripResponse> content = result.content().stream().map(mapper::toResponse).toList();
+        HttpHeaders headers = PaginationHeaders.from(result);
+        return new ResponseEntity<>(content, headers, HttpStatus.OK);
     }
 
     @PostMapping

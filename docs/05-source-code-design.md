@@ -104,7 +104,7 @@ Các service hiện diện trong cây source:
 | Chuyến xe và đặt vé | `TripService`, `BookingService` |
 | Chính sách đầu vào | `AuthInputPolicy`, `OperatorInputPolicy` |
 
-`business/command` chứa các thông điệp đầu vào use case như `RegisterCommand`, `VerifyEmailCommand`, `SaveTripCommand`, `SaveVehicleCommand`; `business/result` có `LoginResult`, `IssuedToken`, `AuthenticatedUser`. Những kiểu này giúp hạn chế việc truyền HTTP DTO vào sâu trong nghiệp vụ.
+`business/command` chứa các thông điệp đầu vào use case như `RegisterCommand`, `VerifyEmailCommand`, `SaveTripCommand`, `SaveVehicleCommand` và `PageQuery`; `business/result` có `LoginResult`, `IssuedToken`, `AuthenticatedUser` và `PageResult<T>`. `PageQuery`/`PageResult` không phụ thuộc Spring; kiểu `Page`/`Pageable` chỉ được dùng trong adapter dữ liệu.
 
 ### Outbound Ports
 
@@ -162,7 +162,7 @@ flowchart TD
 
 **Tên đáng lưu ý:** Port nghiệp vụ là `OperatorRepository`, trong khi adapter lưu trữ thực tế mang tên `BusOperatorRepositoryAdapter` và JPA interface là `SpringDataBusOperatorRepository`. Đây là khác biệt cách đặt tên, không phải ba module nghiệp vụ độc lập.
 
-Cấu trúc trên cho phép các use case làm việc với abstraction mà không tham chiếu trực tiếp `JpaRepository`. Nhánh OTP/role dùng JDBC, không đi qua Spring Data repository; `email_verifications` không có JPA Entity riêng. Transaction OTP/role nằm ở adapter, còn giao dịch thay đổi Booking/Trip nằm ở service; SMTP chạy sau khi tài khoản/challenge đã commit.
+Cấu trúc trên cho phép các use case làm việc với abstraction mà không tham chiếu trực tiếp `JpaRepository`. Với danh sách chuyến, adapter chuyển `Page<TripEntity>` của Spring Data thành `PageResult<Trip>` trước khi trả qua port; tầng Business không nhận kiểu Spring. Nhánh OTP/role dùng JDBC, không đi qua Spring Data repository; `email_verifications` không có JPA Entity riêng. Transaction OTP/role nằm ở adapter, còn giao dịch thay đổi Booking/Trip nằm ở service; SMTP chạy sau khi tài khoản/challenge đã commit.
 
 ## 5.7. Security và Notification
 

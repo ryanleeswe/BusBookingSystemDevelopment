@@ -5,6 +5,8 @@ import com.example.busbooking.business.port.repository.RouteRepository;
 import com.example.busbooking.business.port.repository.VehicleRepository;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.command.SaveTripCommand;
+import com.example.busbooking.business.command.PageQuery;
+import com.example.busbooking.business.result.PageResult;
 import com.example.busbooking.domain.enums.*;
 import com.example.busbooking.domain.model.Vehicle;
 import com.example.busbooking.domain.exception.BusinessException;
@@ -36,6 +38,12 @@ public class TripService {
     @Transactional(readOnly = true)
     public List<Trip> listForAdmin(Long routeId, TripStatus status, LocalDate departureDate) {
         return tripRepository.findForAdmin(routeId, status, departureDate);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<Trip> listForAdmin(Long routeId, TripStatus status, LocalDate departureDate,
+                                         PageQuery pageQuery) {
+        return tripRepository.findForAdminPage(routeId, status, departureDate, pageQuery);
     }
 
     @Transactional
@@ -121,6 +129,12 @@ public class TripService {
                 destinationId,
                 departureDate
         );
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<Trip> searchTrips(Long originId, Long destinationId, LocalDate departureDate,
+                                        PageQuery pageQuery) {
+        return tripRepository.searchPage(originId, destinationId, departureDate, pageQuery);
     }
 
     public Trip getTripById(Long tripId) {

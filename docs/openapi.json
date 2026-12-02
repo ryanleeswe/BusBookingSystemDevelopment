@@ -942,11 +942,44 @@
                             "type": "string",
                             "format": "date"
                         }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Zero-based page index (default 0)",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 0,
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "size",
+                        "in": "query",
+                        "description": "Page size from 1 to 100 (default 20)",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 20,
+                            "minimum": 1,
+                            "maximum": 100
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "headers": {
+                            "X-Page-Number": { "description": "Zero-based page index", "schema": { "type": "integer" } },
+                            "X-Page-Size": { "description": "Requested page size", "schema": { "type": "integer" } },
+                            "X-Total-Elements": { "description": "Total matching trips", "schema": { "type": "integer", "format": "int64" } },
+                            "X-Total-Pages": { "description": "Total pages; zero when there are no matches", "schema": { "type": "integer", "format": "int64" } },
+                            "X-First-Page": { "description": "Whether this is the first page", "schema": { "type": "boolean" } },
+                            "X-Last-Page": { "description": "Whether this is the last page", "schema": { "type": "boolean" } }
+                        },
                         "content": {
                             "*/*": {
                                 "schema": {
@@ -1314,11 +1347,44 @@
                             "type": "string",
                             "format": "date"
                         }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Zero-based page index (default 0)",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 0,
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "size",
+                        "in": "query",
+                        "description": "Page size from 1 to 100 (default 20)",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 20,
+                            "minimum": 1,
+                            "maximum": 100
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
+                        "headers": {
+                            "X-Page-Number": { "description": "Zero-based page index", "schema": { "type": "integer" } },
+                            "X-Page-Size": { "description": "Requested page size", "schema": { "type": "integer" } },
+                            "X-Total-Elements": { "description": "Total matching trips", "schema": { "type": "integer", "format": "int64" } },
+                            "X-Total-Pages": { "description": "Total pages; zero when there are no matches", "schema": { "type": "integer", "format": "int64" } },
+                            "X-First-Page": { "description": "Whether this is the first page", "schema": { "type": "boolean" } },
+                            "X-Last-Page": { "description": "Whether this is the last page", "schema": { "type": "boolean" } }
+                        },
                         "content": {
                             "*/*": {
                                 "schema": {
