@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -21,13 +22,14 @@ import java.util.*;
 @EnableConfigurationProperties(AuthRateLimitProperties.class)
 public class SecurityConfig {
     @Bean
-    public AuthRequestRateLimiter authRequestRateLimiter(AuthRateLimitProperties properties, Clock clock) {
-        return new AuthRequestRateLimiter(properties, clock);
+    public AuthRateLimiter authRequestRateLimiter(AuthRateLimitProperties properties, Clock clock, JdbcTemplate jdbc,
+            @Value("${auth.rate-limit.shared:false}") boolean shared) {
+        return shared ? new PostgresAuthRateLimiter(properties, jdbc) : new AuthRequestRateLimiter(properties, clock);
     }
 
     @Bean
     public SecurityFilterChain apiSecurity(HttpSecurity http, JwtService jwt, CurrentUserLoader users,
-            ApiErrorWriter errors, AuthRequestRateLimiter limiter,
+            ApiErrorWriter errors, AuthRateLimiter limiter,
             @Value("${springdoc.api-docs.enabled:false}") boolean docsEnabled,
             @Value("${auth.cors.allowed-origins:}") List<String> allowedOrigins) throws Exception {
         var entryPoint = new JsonAuthenticationEntryPoint(errors);
@@ -43,7 +45,7 @@ public class SecurityConfig {
         }
         cors.setAllowedOrigins(origins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
         cors.setExposedHeaders(List.of("Retry-After"));
         cors.setAllowCredentials(false);
         cors.setMaxAge(600L);

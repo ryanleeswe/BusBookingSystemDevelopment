@@ -10,6 +10,14 @@ locust -f load-tests/scripts/mixed_locust.py --host http://localhost:8085 --head
 
 Kịch bản chọn tác vụ với trọng số 3 tìm chuyến, 1 xem chi tiết và 1 đặt vé rồi hủy ngay khi đặt thành công. `409 INSUFFICIENT_SEATS` của luồng đặt vé có dòng thống kê riêng. HTTP `429`, `5xx` và lỗi bất ngờ được tính là thất bại của workload. Đọc RPS, p95/p99 và cả CSV lỗi để phân loại theo endpoint. Sau lượt chạy, đối chiếu số ghế của mỗi chuyến với sức chứa và vé `CONFIRMED`, kiểm tra không còn vé `CONFIRMED` trong fixture hỗn hợp và tạo fixture mới cho lượt tiếp theo. Ghi rõ lượt chạy đi thẳng vào backend hay qua gateway.
 
+Để so sánh hai build, chạy mỗi build trên một database thử nghiệm tạo từ cùng fixture, với cùng cấu hình JVM, PostgreSQL và số người dùng. Dùng một máy riêng để phát tải nếu có thể. Mỗi lượt mặc định có 30 giây warm-up, sau đó đo 120 giây. Locust đặt lại bộ đếm khi đạt số người dùng mục tiêu. Kết quả warm-up và kết quả đo được ghi vào các CSV riêng.
+
+```sh
+python load-tests/scripts/mixed_benchmark.py --host http://localhost:8085 --output results/build-a
+```
+
+Runner thực hiện ba lượt và ghi `summary.csv` gồm số request, số lỗi, RPS, p95 và p99 theo endpoint và theo lượt. Đối chiếu DB trước và sau benchmark. Chạy lại trên fixture sạch nếu còn vé xác nhận hoặc số ghế mất cân bằng. Khi so sánh, ghi SHA-256 của JAR và lấy mẫu CPU/RSS của Java, log GC và số kết nối/chờ khóa trong `pg_stat_activity` theo cùng mốc thời gian với CSV.
+
 ## Kiểm tra tranh chấp ghế cuối
 
 Dùng database test riêng với một Trip `SCHEDULED` chỉ còn đúng một ghế và 2–50 tài khoản USER test độc lập. Nạp access token của các tài khoản vào biến môi trường `BUSBOOKING_TEST_JWTS` dưới dạng mảng JSON. Script dùng thư viện chuẩn Python, mở các request đồng thời và chỉ in số lượng phản hồi.

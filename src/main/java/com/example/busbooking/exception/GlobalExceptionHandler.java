@@ -23,6 +23,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return reply(request, 409, "EMAIL_ALREADY_EXISTS", "Email is already registered", Map.of(), new HttpHeaders());
     }
 
+    @ExceptionHandler(BookingIdempotencyConflictException.class)
+    public ResponseEntity<Object> bookingIdempotencyConflict(WebRequest request) {
+        return reply(request, 409, "IDEMPOTENCY_KEY_CONFLICT",
+                "Idempotency-Key was already used for a different booking request", Map.of(), new HttpHeaders());
+    }
+
     @ExceptionHandler(DuplicateLocationException.class)
     public ResponseEntity<Object> duplicateLocation(WebRequest request) {
         return reply(request, 409, "LOCATION_ALREADY_EXISTS", "Location already exists", Map.of(), new HttpHeaders());

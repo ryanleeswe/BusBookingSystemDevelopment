@@ -13,7 +13,9 @@ Chỉ NGINX publish cổng HTTPS (mặc định 8443, cấu hình bằng `HTTPS_
 
 Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ, gọi `GET /api/trips` và xác minh đăng ký/gửi OTP qua SMTP staging. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
 
-Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, kiểm tra đường vào HTTPS bằng chứng chỉ tạm, và quét dependency Maven cùng image backend bằng Trivy. Lỗ hổng mức HIGH hoặc CRITICAL làm job quét thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Bước kiểm tra HTTPS trong CI chỉ gọi API đọc. Luồng nhận OTP cần được kiểm tra với SMTP staging.
+Staging bật `AUTH_RATE_LIMIT_SHARED` để các backend dùng chung hạn mức trong PostgreSQL. Có thể chạy staging với `--scale backend=2`. Các replica cần cùng dùng một database và cùng ngưỡng hạn mức. Khi bộ đếm dùng chung gặp lỗi, API xác thực trả `503 RATE_LIMIT_UNAVAILABLE`. Cấu hình ngoài staging mặc định giữ bộ đếm trong tiến trình và có thể bật chế độ chia sẻ bằng `AUTH_RATE_LIMIT_SHARED=true`.
+
+Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, quét dependency Maven và image backend bằng Trivy, rồi chạy hai replica từ đúng image đã quét. Lỗ hổng HIGH hoặc CRITICAL làm job thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Kiểm thử HTTPS xác minh API công khai, giới hạn kích thước body và phản hồi `429` kèm `Retry-After` khi vượt hạn mức đăng nhập. Luồng nhận OTP cần được kiểm tra với SMTP staging.
 
 
 ## 6.1. Các thành phần cần chạy

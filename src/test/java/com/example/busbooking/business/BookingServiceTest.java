@@ -1,10 +1,12 @@
 package com.example.busbooking.business;
 
+import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.port.repository.TripRepository;
 import com.example.busbooking.business.service.BookingService;
 import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.domain.enums.TripStatus;
+import com.example.busbooking.domain.event.BookingConfirmed;
 import com.example.busbooking.domain.exception.BusinessException;
 import com.example.busbooking.domain.exception.ForbiddenOperationException;
 import com.example.busbooking.domain.exception.InsufficientSeatsException;
@@ -40,6 +42,9 @@ class BookingServiceTest {
     @Mock
     private TripRepository tripRepository;
 
+    @Mock
+    private BookingConfirmationOutbox confirmationOutbox;
+
     @InjectMocks
     private BookingService bookingService;
 
@@ -53,6 +58,9 @@ class BookingServiceTest {
         when(tripRepository.updateAvailableSeats(TRIP_ID, -2)).thenReturn(true);
 
         Booking savedBooking = mock(Booking.class);
+        when(savedBooking.getId()).thenReturn(BOOKING_ID);
+        when(savedBooking.getBookingCode()).thenReturn("BK-CONFIRMED");
+        when(savedBooking.getUserId()).thenReturn(USER_ID);
         when(bookingRepository.save(any(Booking.class))).thenReturn(savedBooking);
 
         Booking result = bookingService.create(USER_ID, TRIP_ID, "Nguyen Van A", "0901234567", 2);
@@ -70,6 +78,7 @@ class BookingServiceTest {
         assertNotNull(newBooking.getBookingCode());
         assertTrue(newBooking.getBookingCode().startsWith("BK-"));
         verify(tripRepository).updateAvailableSeats(TRIP_ID, -2);
+        verify(confirmationOutbox).append(new BookingConfirmed(BOOKING_ID, "BK-CONFIRMED", USER_ID));
     }
 
     @Test
@@ -78,7 +87,7 @@ class BookingServiceTest {
                 () -> bookingService.create(USER_ID, TRIP_ID, "A", "0901234567", 0));
 
         assertEquals("Quantity must be greater than zero", exception.getMessage());
-        verifyNoInteractions(tripRepository, bookingRepository);
+        verifyNoInteractions(tripRepository, bookingRepository, confirmationOutbox);
     }
 
     @Test

@@ -13,10 +13,12 @@ services:
       - backend
 
   backend:
+    image: ${BUSBOOKING_BACKEND_IMAGE:-busbooking:staging}
     build: .
     user: "10001:10001"
     environment:
       SPRING_PROFILES_ACTIVE: staging
+      AUTH_RATE_LIMIT_SHARED: "true"
       SERVER_FORWARD_HEADERS_STRATEGY: native
       SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES: '172\.30\.85\.2'
       SERVER_TOMCAT_REMOTEIP_REMOTE_IP_HEADER: X-Forwarded-For

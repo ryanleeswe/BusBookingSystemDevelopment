@@ -144,6 +144,7 @@ Ví dụ tạo Booking:
 POST /api/bookings
 Content-Type: application/json
 Authorization: Bearer <token>
+Idempotency-Key: 4f24747a-f546-4a76-beae-cfd8bc4ab79f
 ```
 
 ```json
@@ -156,6 +157,8 @@ Authorization: Bearer <token>
 ```
 
 Tạo thành công: `201 Created`, response chứa thông tin Booking (mã Booking, chuyến xe, số lượng, giá, trạng thái, thời điểm đặt). Booking đã hủy có trạng thái `CANCELLED`; các Booking hợp lệ mới được tạo có trạng thái `CONFIRMED` theo hợp đồng hiện tại.
+
+`Idempotency-Key` là tùy chọn, dài 1–128 ký tự thuộc nhóm chữ ASCII, số hoặc `._~-`. Nếu client mất phản hồi, gửi lại cùng khóa và dữ liệu để nhận `201` với cùng mã Booking và trạng thái hiện tại. Dùng cùng khóa nhưng thay đổi dữ liệu trả `409 IDEMPOTENCY_KEY_CONFLICT`. Mỗi tài khoản có phạm vi khóa riêng, và một lần đặt vé mới cần khóa mới.
 
 **Tính nhất quán:** `BookingService` dùng `@Transactional`; tạo Booking khóa Trip bằng `PESSIMISTIC_WRITE`, giảm ghế bằng update có điều kiện không âm rồi lưu Booking. Hủy khóa Booking rồi Trip, kiểm tra capacity, hoàn ghế rồi đổi trạng thái. Hết ghế trả `409 INSUFFICIENT_SEATS`; Trip không `SCHEDULED`, hủy lặp hoặc không thể hoàn ghế trả `400 BUSINESS_ERROR`. Không coi mọi `409` là sự cố hạ tầng.
 
