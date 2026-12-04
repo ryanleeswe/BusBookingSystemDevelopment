@@ -2,7 +2,7 @@
 
 ## Booking lifecycle (Phase 2)
 
-`POST /api/bookings` requires `Idempotency-Key` (1–128 characters from letters, digits, `.`, `_`, `:`, `-`). Repeating the same key with the same payload returns the original booking without reducing seats again; reusing it with a different payload is rejected. The request may include `seatNumbers`; when omitted, the system picks the first available seat numbers. The number of requested seats must equal `quantity`.
+`POST /api/bookings` requires an `Idempotency-Key` (1–128 characters from letters, digits, `.`, `_`, `:`, `-`), scoped to the authenticated user. Repeating the key with the same payload—including concurrent retries—returns the original booking and does not reserve or decrement seats again. Reusing it with a different payload returns `400 BUSINESS_ERROR`; the original booking and seat hold remain unchanged. The request may include `seatNumbers`; when omitted, the system picks the first available seat numbers. The number of requested seats must equal `quantity`.
 
 `GET /api/trips/{tripId}/seats` returns `capacity` and `availableSeatNumbers`. This is an informational snapshot; the booking transaction checks availability again.
 

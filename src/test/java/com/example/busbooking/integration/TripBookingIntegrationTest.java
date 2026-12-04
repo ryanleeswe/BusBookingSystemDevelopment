@@ -234,6 +234,107 @@ class TripBookingIntegrationTest {
                 .isZero();
     }
 
+    @Test
+    @Order(7)
+    void retryWithSameIdempotencyKeyReturnsOriginalBookingWithoutReservingAgain() throws Exception {
+        String token = jwt.issue(userId).value();
+        String key = UUID.randomUUID().toString();
+        String body = bookingBody("Retry passenger", 1);
+
+        BookingResponse original = createBooking(token, key, body);
+        BookingResponse retry = createBooking(token, key, body);
+
+        assertThat(retry.id()).isEqualTo(original.id());
+        assertThat(retry.seatNumbers()).isEqualTo(original.seatNumbers());
+        assertBookingAndSeatCounts(1, 1, 3);
+    }
+
+    @Test
+    @Order(8)
+    void concurrentRequestsWithSameIdempotencyKeyCreateOneBookingAndReserveOnce() throws Exception {
+        String token = jwt.issue(userId).value();
+        String key = UUID.randomUUID().toString();
+        String body = bookingBody("Concurrent retry", 1);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<MvcResult> request = () -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Concurrent requests were not released");
+                }
+                return mvc.perform(post("/api/bookings")
+                                .header("Authorization", "Bearer " + token)
+                                .header("Idempotency-Key", key)
+                                .contentType(APPLICATION_JSON).content(body))
+                        .andReturn();
+            };
+            Future<MvcResult> firstFuture = pool.submit(request);
+            Future<MvcResult> secondFuture = pool.submit(request);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            MvcResult firstResult = firstFuture.get(30, TimeUnit.SECONDS);
+            MvcResult secondResult = secondFuture.get(30, TimeUnit.SECONDS);
+            assertThat(firstResult.getResponse().getStatus()).isEqualTo(201);
+            assertThat(secondResult.getResponse().getStatus()).isEqualTo(201);
+            BookingResponse first = json.readValue(firstResult.getResponse().getContentAsString(), BookingResponse.class);
+            BookingResponse second = json.readValue(secondResult.getResponse().getContentAsString(), BookingResponse.class);
+            assertThat(second.id()).isEqualTo(first.id());
+            assertBookingAndSeatCounts(1, 1, 3);
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @Order(9)
+    void reusingIdempotencyKeyWithDifferentPayloadIsRejectedWithoutChangingHeldSeats() throws Exception {
+        String token = jwt.issue(userId).value();
+        String key = UUID.randomUUID().toString();
+        BookingResponse original = createBooking(token, key, bookingBody("Original passenger", 1));
+
+        mvc.perform(post("/api/bookings")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", key)
+                        .contentType(APPLICATION_JSON)
+                        .content(bookingBody("Different passenger", 1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_ERROR"));
+
+        assertThat(jdbc.queryForObject("SELECT passenger_name FROM bookings WHERE id = ?", String.class, original.id()))
+                .isEqualTo("Original passenger");
+        assertBookingAndSeatCounts(1, 1, 3);
+    }
+
+    private String bookingBody(String passengerName, int quantity) {
+        return """
+                {"tripId":%d,"passengerName":"%s","passengerPhone":"0901234567","quantity":%d}
+                """.formatted(tripId, passengerName, quantity);
+    }
+
+    private BookingResponse createBooking(String token, String key, String body) throws Exception {
+        MvcResult result = mvc.perform(post("/api/bookings")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", key)
+                        .contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return json.readValue(result.getResponse().getContentAsString(), BookingResponse.class);
+    }
+
+    private void assertBookingAndSeatCounts(long bookingCount, long heldSeatCount, int availableSeats) {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bookings WHERE trip_id = ? AND user_id = ?",
+                Long.class, tripId, userId)).isEqualTo(bookingCount);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM trip_seats WHERE trip_id = ?",
+                Long.class, tripId)).isEqualTo(heldSeatCount);
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?",
+                Integer.class, tripId)).isEqualTo(availableSeats);
+    }
+
     private Long roleId(String name) {
         return jdbc.queryForObject("SELECT id FROM roles WHERE name = ?", Long.class, name);
     }
