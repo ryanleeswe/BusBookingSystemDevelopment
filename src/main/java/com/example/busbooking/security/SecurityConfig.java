@@ -12,6 +12,8 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.NullSecurityContextRepository;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.web.cors.*;
 import org.springframework.web.filter.CorsFilter;
 import java.time.Clock;
@@ -29,7 +31,8 @@ public class SecurityConfig {
     public SecurityFilterChain apiSecurity(HttpSecurity http, JwtService jwt, CurrentUserLoader users,
             ApiErrorWriter errors, AuthRequestRateLimiter limiter,
             @Value("${springdoc.api-docs.enabled:false}") boolean docsEnabled,
-            @Value("${auth.cors.allowed-origins:}") List<String> allowedOrigins) throws Exception {
+            @Value("${auth.cors.allowed-origins:}") List<String> allowedOrigins,
+            Environment environment) throws Exception {
         var entryPoint = new JsonAuthenticationEntryPoint(errors);
         var deniedHandler = new JsonAccessDeniedHandler(errors);
         var jwtFilter = new JwtAuthenticationFilter(jwt, users, entryPoint);
@@ -63,6 +66,10 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .authorizeHttpRequests(access -> {
                     access.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
+                    if (environment.acceptsProfiles(Profiles.of("dev", "test"))) {
+                        access.requestMatchers("/actuator/health", "/actuator/health/**",
+                                "/actuator/metrics", "/actuator/metrics/**").permitAll();
+                    }
                     access.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login",
                             "/api/auth/verify-email", "/api/auth/resend-verification").permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/auth/me").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
