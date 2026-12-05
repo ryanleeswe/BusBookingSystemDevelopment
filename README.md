@@ -110,6 +110,8 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 
 ### Gợi ý cải tiến cho Pha 2
 
+Kết quả chạy kiểm tải, kiểm thử phân quyền và quét bảo mật được lưu trong [báo cáo xác minh Pha 2](load-tests/results/phase2-verification/README.md).
+
 - **PostgreSQL và tìm kiếm chuyến xe:** Truy vấn hiện trả về toàn bộ danh sách, còn một số index tăng tốc đã được hoãn ở V16; nên phân tích bằng `EXPLAIN ANALYZE` trên dữ liệu đại diện để chọn index phù hợp và bổ sung phân trang.
 - **Booking đồng thời:** Booking giữ chỗ và đặt ghế đã dùng transaction, khóa bi quan, ràng buộc unique theo chuyến/ghế và `Idempotency-Key`; khi tải lớn, tiếp tục đo thời gian chờ khóa, timeout và connection pool.
 - **Booking (đã bổ sung):** Booking có state machine `PENDING → CONFIRMED → CANCELLED` và `PENDING → EXPIRED`; ghế được giữ 15 phút mặc định, sau đó scheduler hoàn ghế. `POST /api/bookings` yêu cầu `Idempotency-Key`; có thể gửi `seatNumbers` hoặc để hệ thống tự xếp ghế. Chính sách hủy mặc định: hoàn 100% trước giờ chạy từ 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau giờ khởi hành. Đây là số tiền hoàn nghiệp vụ, chưa tích hợp cổng thanh toán. Chi tiết xem [API design](docs/04-api-design.md).

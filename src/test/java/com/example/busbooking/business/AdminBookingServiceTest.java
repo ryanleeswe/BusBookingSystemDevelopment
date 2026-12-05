@@ -1,5 +1,7 @@
 package com.example.busbooking.business;
 
+import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
+
 import com.example.busbooking.business.port.repository.*;
 import com.example.busbooking.business.service.BookingService;
 import com.example.busbooking.domain.enums.BookingStatus;
@@ -11,7 +13,8 @@ import static org.mockito.Mockito.*;
 
 class AdminBookingServiceTest {
     BookingRepository repository = mock(BookingRepository.class);
-    BookingService service = new BookingService(repository, mock(TripRepository.class));
+    BookingService service = new BookingService(repository, mock(TripRepository.class),
+            mock(BookingConfirmationOutbox.class));
 
     @Test void filtersAreDelegatedAndResultsAreNotRestrictedToCurrentUser() {
         Booking booking = mock(Booking.class);

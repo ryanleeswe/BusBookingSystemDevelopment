@@ -3,6 +3,9 @@ package com.example.busbooking.integration;
 import com.example.busbooking.api.dto.booking.BookingResponse;
 import com.example.busbooking.api.dto.trip.TripResponse;
 import com.example.busbooking.business.service.BookingService;
+import com.example.busbooking.data.adapter.JdbcBookingConfirmationOutbox;
+import com.example.busbooking.notification.BookingConfirmationDispatcher;
+import com.example.busbooking.notification.BookingConfirmationEmailListener;
 import com.example.busbooking.security.JwtService;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
@@ -11,9 +14,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -25,6 +33,8 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -39,6 +49,8 @@ class TripBookingIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired JwtService jwt;
     @Autowired BookingService bookingService;
+    @Autowired JdbcBookingConfirmationOutbox outbox;
+    @Autowired TransactionTemplate transactions;
     @Autowired ObjectMapper json;
 
     private final String fixture = "it_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
@@ -222,6 +234,76 @@ class TripBookingIntegrationTest {
     }
 
     @Test
+    @Order(9)
+    void concurrentCancellationRetriesAndBookingPreserveSeatBalance() throws Exception {
+        long bookingId = bookingService.create(userId, tripId, "Original", "0901234567", 1).getId();
+        String authorization = "Bearer " + jwt.issue(userId).value();
+        String body = """
+                {"tripId":%d,"passengerName":"New","passengerPhone":"0901234567","quantity":1}
+                """.formatted(tripId);
+        CyclicBarrier start = new CyclicBarrier(3);
+        Callable<Integer> cancel = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return mvc.perform(delete("/api/bookings/{id}", bookingId).header("Authorization", authorization))
+                    .andReturn().getResponse().getStatus();
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            Future<Integer> first = pool.submit(cancel);
+            Future<Integer> retry = pool.submit(cancel);
+            Future<Integer> create = pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post("/api/bookings").header("Authorization", authorization)
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(APPLICATION_JSON).content(body))
+                        .andReturn().getResponse().getStatus();
+            });
+            assertThat(java.util.List.of(first.get(20, TimeUnit.SECONDS), retry.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 400);
+            assertThat(create.get(20, TimeUnit.SECONDS)).isEqualTo(201);
+            assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                    .isEqualTo(3);
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM bookings WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId))
+                    .isEqualTo(1L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @Order(10)
+    void concurrentBookingRetriesReuseBookingAndRejectChangedPayload() throws Exception {
+        String authorization = "Bearer " + jwt.issue(userId).value();
+        String body = """
+                {"tripId":%d,"passengerName":"Retry","passengerPhone":"0901234567","quantity":1}
+                """.formatted(tripId);
+        CyclicBarrier start = new CyclicBarrier(2);
+        Callable<String> request = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return mvc.perform(post("/api/bookings").header("Authorization", authorization)
+                            .header("Idempotency-Key", "booking-retry").contentType(APPLICATION_JSON).content(body))
+                    .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> first = pool.submit(request);
+            Future<String> retry = pool.submit(request);
+            assertThat(retry.get(20, TimeUnit.SECONDS)).isEqualTo(first.get(20, TimeUnit.SECONDS));
+            mvc.perform(post("/api/bookings").header("Authorization", authorization)
+                            .header("Idempotency-Key", "booking-retry").contentType(APPLICATION_JSON)
+                            .content(body.replace("Retry", "Different passenger")))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("IDEMPOTENCY_KEY_CONFLICT"));
+            assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                    .isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM bookings WHERE trip_id = ?", Long.class, tripId))
+                    .isEqualTo(1L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     @Order(6)
     void bookingSaveFailureRollsBackSeatReservation() {
         assertThatThrownBy(() -> bookingService.create(
@@ -232,6 +314,56 @@ class TripBookingIntegrationTest {
                 .isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bookings WHERE trip_id = ?", Long.class, tripId))
                 .isZero();
+    }
+
+    @Test
+    @Order(7)
+    void rollingBackBookingAlsoRollsBackConfirmationEvent() {
+        long bookingId = transactions.execute(status -> {
+            long id = bookingService.create(userId, tripId, "Passenger", "0901234567", 1).getId();
+            bookingService.confirm(userId, false, id);
+            assertThat(pendingConfirmation(id)).isEqualTo(1);
+            status.setRollbackOnly();
+            return id;
+        });
+
+        assertThat(pendingConfirmation(bookingId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                .isEqualTo(4);
+    }
+
+    @Test
+    @Order(8)
+    void sendsCommittedConfirmationOutsideTransactionAndRetriesMailFailure() {
+        var booking = bookingService.create(userId, tripId, "Passenger", "0901234567", 1);
+        bookingService.confirm(userId, false, booking.getId());
+        String email = jdbc.queryForObject("SELECT email FROM users WHERE id = ?", String.class, userId);
+        JavaMailSender sender = mock(JavaMailSender.class);
+        doAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            SimpleMailMessage message = call.getArgument(0);
+            assertThat(message.getTo()).containsExactly(email);
+            assertThat(message.getText()).contains(booking.getBookingCode());
+            throw new MailSendException("temporary SMTP failure");
+        }).doNothing().when(sender).send(any(SimpleMailMessage.class));
+        var dispatcher = new BookingConfirmationDispatcher(outbox,
+                new BookingConfirmationEmailListener(sender, "noreply@example.com"));
+
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+        verify(sender).send(any(SimpleMailMessage.class));
+        assertThat(pendingConfirmation(booking.getId())).isEqualTo(1);
+
+        jdbc.update("UPDATE booking_confirmation_outbox SET available_at = now() WHERE booking_id = ?", booking.getId());
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+        verify(sender, times(2)).send(any(SimpleMailMessage.class));
+        assertThat(pendingConfirmation(booking.getId())).isZero();
+    }
+
+    private long pendingConfirmation(long bookingId) {
+        return jdbc.queryForObject("SELECT count(*) FROM booking_confirmation_outbox WHERE booking_id = ?",
+                Long.class, bookingId);
     }
 
     private Long roleId(String name) {

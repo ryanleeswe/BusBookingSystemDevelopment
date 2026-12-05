@@ -1,5 +1,22 @@
 # 6. Hướng dẫn chạy
 
+## Staging qua HTTPS
+
+`compose.staging.yaml` chạy độc lập với Compose phát triển. Cung cấp `TLS_CERT_DIR` chứa `fullchain.pem` và `privkey.pem` phù hợp với tên máy chủ. Cấu hình `STAGING_DB_PASSWORD`, hai khóa độc lập `JWT_SECRET` và `EMAIL_OTP_SECRET`, cùng `SMTP_HOST`, `SMTP_PORT` (mặc định 587), `SMTP_USERNAME`, `SMTP_PASSWORD` và `SMTP_FROM`. SMTP dùng xác thực và STARTTLS theo cấu hình mặc định. Nếu frontend khác origin, đặt `CORS_ALLOWED_ORIGINS` thành danh sách origin cụ thể.
+
+```powershell
+docker compose -p busbooking-staging -f compose.staging.yaml config --quiet
+docker compose -p busbooking-staging -f compose.staging.yaml up -d --build
+```
+
+Chỉ NGINX publish cổng HTTPS (mặc định 8443, cấu hình bằng `HTTPS_PORT`). PostgreSQL ở mạng dữ liệu nội bộ. NGINX chỉ chuyển tiếp `/api/`, giới hạn body 64 KiB và áp hạn mức khởi điểm 30 request/giây/IP với burst 60. Spring vẫn kiểm tra JWT, vai trò, quyền sở hữu và hạn mức xác thực riêng. Tomcat chỉ nhận thông tin chuyển tiếp từ IP cố định của NGINX, và NGINX ghi đè thông tin địa chỉ client. Nếu subnet `172.30.85.0/24` trùng mạng hiện có, cập nhật subnet, dải cấp IP động, IP gateway và regex Tomcat cùng nhau. Giữ IP cố định của gateway ngoài dải cấp IP động.
+
+Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ, gọi `GET /api/trips` và xác minh đăng ký/gửi OTP qua SMTP staging. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
+
+Staging bật `AUTH_RATE_LIMIT_SHARED` để các backend dùng chung hạn mức trong PostgreSQL. Có thể chạy staging với `--scale backend=2`. Các replica cần cùng dùng một database và cùng ngưỡng hạn mức. Khi bộ đếm dùng chung gặp lỗi, API xác thực trả `503 RATE_LIMIT_UNAVAILABLE`. Cấu hình ngoài staging mặc định giữ bộ đếm trong tiến trình và có thể bật chế độ chia sẻ bằng `AUTH_RATE_LIMIT_SHARED=true`.
+
+Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, quét dependency Maven và image backend bằng Trivy, rồi chạy hai replica từ đúng image đã quét. Lỗ hổng HIGH hoặc CRITICAL làm job thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Kiểm thử HTTPS xác minh API công khai, giới hạn kích thước body và phản hồi `429` kèm `Retry-After` khi vượt hạn mức đăng nhập. Luồng nhận OTP cần được kiểm tra với SMTP staging.
+
 
 ## 6.1. Các thành phần cần chạy
 
@@ -214,7 +231,7 @@ Baseline hiệu năng GET Trip / POST Booking Pha 1 trên Kaggle CPU, script Loc
 | Hiện tượng | Kiểm tra / xử lý |
 |---|---|
 | `Connection refused` PostgreSQL | `docker compose ps` hoặc `docker ps`; kiểm tra đúng **cổng host**, database, user, password và network |
-| Flyway checksum mismatch / missing table | Đối chiếu migration **V1–V17** với lịch sử DB; **không tự ý sửa migration cũ, tắt validation hoặc chạy `flyway repair`** để che lỗi |
+| Flyway checksum mismatch / missing table | Đối chiếu migration **V1–V20** với lịch sử DB; **không tự ý sửa migration cũ, tắt validation hoặc chạy `flyway repair`** để che lỗi |
 | Backend không lên vì JWT/OTP secret | Kiểm tra hai secret Base64 khác nhau, tối thiểu 32 byte sau giải mã |
 | Không nhận OTP | Kiểm tra SMTP và Mailpit; profile `dev` cố định host `localhost`, cần `SPRING_MAIL_HOST` để override. Compose chưa chuyển biến này; backend local cần SMTP publish ra host |
 | Swagger trả 404 | Kiểm tra profile `dev`, `API_DOCS_ENABLED` và cổng publish backend |

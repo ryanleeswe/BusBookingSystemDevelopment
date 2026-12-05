@@ -1,9 +1,11 @@
 package com.example.busbooking.business.service;
 
+import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.port.repository.TripRepository;
 import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.domain.enums.TripStatus;
+import com.example.busbooking.domain.event.BookingConfirmed;
 import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.Booking;
 import com.example.busbooking.domain.model.Trip;
@@ -15,20 +17,26 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 public class BookingService {
+    private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9._:~-]{1,128}");
     private final BookingRepository bookingRepository;
     private final TripRepository tripRepository;
+    private final BookingConfirmationOutbox confirmationOutbox;
     private final BookingCancellationPolicy cancellationPolicy = new BookingCancellationPolicy();
 
     @Value("${booking.hold.duration-minutes:15}")
     private long holdDurationMinutes = 15;
 
-    public BookingService(BookingRepository bookingRepository, TripRepository tripRepository) {
+    public BookingService(BookingRepository bookingRepository, TripRepository tripRepository,
+                          BookingConfirmationOutbox confirmationOutbox) {
         this.bookingRepository = bookingRepository;
         this.tripRepository = tripRepository;
+        this.confirmationOutbox = confirmationOutbox;
     }
 
     @Transactional
@@ -41,8 +49,7 @@ public class BookingService {
     public Booking create(Long userId, Long tripId, String passengerName,
                           String passengerPhone, int quantity, List<Integer> requestedSeats, String idempotencyKey) {
         if (quantity <= 0) throw new BusinessException("Quantity must be greater than zero");
-        if (idempotencyKey != null && (idempotencyKey.isBlank() || idempotencyKey.length() > 128
-                || !idempotencyKey.matches("[A-Za-z0-9._:-]+"))) {
+        if (idempotencyKey != null && !IDEMPOTENCY_KEY.matcher(idempotencyKey).matches()) {
             throw new BusinessException("Idempotency-Key must be 1-128 safe characters");
         }
         String fingerprint = fingerprint(tripId, passengerName, passengerPhone, quantity, requestedSeats);
@@ -51,7 +58,7 @@ public class BookingService {
             Optional<Booking> prior = bookingRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
             if (prior.isPresent()) {
                 if (!fingerprint.equals(prior.get().getRequestFingerprint())) {
-                    throw new BusinessException("Idempotency-Key was already used for a different request");
+                    throw new BookingIdempotencyConflictException();
                 }
                 return prior.get();
             }
@@ -62,7 +69,7 @@ public class BookingService {
         if (trip.getStatus() != TripStatus.SCHEDULED) {
             throw new BusinessException("Trip is not available for booking");
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         if (trip.getDepartureTime() == null || !trip.getDepartureTime().isAfter(now)) {
             throw new BusinessException("Trip departure time has passed");
         }
@@ -82,7 +89,7 @@ public class BookingService {
         Booking booking = new Booking(null,
                 "BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20),
                 userId, tripId, passengerName, passengerPhone, quantity, trip.getPrice(), total,
-                BookingStatus.PENDING, now, now.plusMinutes(holdDurationMinutes), BigDecimal.ZERO,
+                BookingStatus.PENDING, now, now.plusMinutes(holdDurationMinutes), BigDecimal.ZERO.setScale(2),
                 idempotencyKey, fingerprint, seats);
         return bookingRepository.save(booking);
     }
@@ -92,7 +99,9 @@ public class BookingService {
         Booking booking = lockedBooking(bookingId);
         verifyAccess(userId, admin, booking);
         try {
-            return bookingRepository.save(booking.confirm(LocalDateTime.now()));
+            Booking confirmed = bookingRepository.save(booking.confirm(LocalDateTime.now()));
+            confirmationOutbox.append(new BookingConfirmed(confirmed.getId(), confirmed.getBookingCode(), confirmed.getUserId()));
+            return confirmed;
         } catch (IllegalStateException exception) {
             throw new BusinessException(exception.getMessage());
         }

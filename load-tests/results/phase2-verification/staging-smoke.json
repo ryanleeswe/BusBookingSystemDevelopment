@@ -1,0 +1,11 @@
+{
+  "https": 200,
+  "openapi": 404,
+  "register": 201,
+  "otp": 204,
+  "login": 200,
+  "authenticated_profile": 200,
+  "auth_limit": 429,
+  "last_seat_database": "0|1",
+  "gateway_body_limit": 413
+}

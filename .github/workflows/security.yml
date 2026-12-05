@@ -1,0 +1,147 @@
+name: Security checks
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: busbooking_test
+          POSTGRES_USER: busbooking_test
+          POSTGRES_PASSWORD: ci_ephemeral_postgres
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U busbooking_test -d busbooking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run tests against PostgreSQL
+        env:
+          TEST_DB_PASSWORD: ci_ephemeral_postgres
+        run: bash ./mvnw --batch-mode test
+      - name: Upload Maven test summaries
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: maven-test-summaries
+          path: target/surefire-reports/*.txt
+          if-no-files-found: warn
+
+  scan-and-staging-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BUSBOOKING_BACKEND_IMAGE: busbooking:ci
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Build backend image
+        run: docker build --tag "$BUSBOOKING_BACKEND_IMAGE" .
+      - name: Scan Maven project
+        id: dependencies
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: table
+          output: trivy-dependencies.txt
+      - name: Scan backend image
+        if: ${{ !cancelled() && (steps.dependencies.outcome == 'success' || steps.dependencies.outcome == 'failure') }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.BUSBOOKING_BACKEND_IMAGE }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: table
+          output: trivy-image.txt
+      - name: Upload scan reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: trivy-reports
+          path: |
+            trivy-dependencies.txt
+            trivy-image.txt
+          if-no-files-found: warn
+
+      - name: Smoke test the scanned backend image
+        env:
+          TLS_CERT_DIR: ${{ runner.temp }}/busbooking-tls
+          STAGING_DB_PASSWORD: ci_ephemeral_postgres
+          SMTP_HOST: smtp.example.invalid
+          SMTP_USERNAME: ci-placeholder
+          SMTP_PASSWORD: ci-placeholder
+          SMTP_FROM: staging@example.invalid
+        run: |
+          mkdir -p "$TLS_CERT_DIR"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+            -keyout "$TLS_CERT_DIR/privkey.pem" -out "$TLS_CERT_DIR/fullchain.pem"
+          export JWT_SECRET="$(openssl rand -base64 32)"
+          export EMAIL_OTP_SECRET="$(openssl rand -base64 32)"
+          docker compose -f compose.staging.yaml up -d --no-build --scale backend=2
+          image_id="$(docker image inspect --format '{{.Id}}' "$BUSBOOKING_BACKEND_IMAGE")"
+          mapfile -t backends < <(docker compose -f compose.staging.yaml ps -q backend)
+          test "${#backends[@]}" -eq 2
+          for backend in "${backends[@]}"; do
+            test "$(docker inspect --format '{{.Image}}' "$backend")" = "$image_id"
+            ready=false
+            for attempt in {1..30}; do
+              if docker exec "$backend" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8085' 2>/dev/null; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+            test "$ready" = true
+          done
+          curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 \
+            --max-time 5 --cacert "$TLS_CERT_DIR/fullchain.pem" https://localhost:8443/api/trips
+          test "$(curl --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
+            --output /dev/null --write-out '%{http_code}' https://localhost:8443/v3/api-docs)" = 404
+          test "$(head -c 65537 /dev/zero | curl --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
+            --output /dev/null --write-out '%{http_code}' --data-binary @- https://localhost:8443/api/bookings)" = 413
+          for attempt in {1..11}; do
+            status="$(curl --silent --show-error --max-time 5 --cacert "$TLS_CERT_DIR/fullchain.pem" \
+              --output /dev/null --dump-header "$RUNNER_TEMP/login-headers.txt" --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' \
+              --data '{"email":"missing@example.invalid","password":"ci-ephemeral-password"}' \
+              https://localhost:8443/api/auth/login)"
+            if [ "$attempt" -lt 11 ]; then
+              test "$status" = 401
+            else
+              test "$status" = 429
+              grep -iEq '^Retry-After: [1-9][0-9]*[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+            fi
+          done
+          count="$(docker compose -f compose.staging.yaml exec -T postgres psql -X -qAt \
+            -U busbooking -d busbooking_staging -c \
+            "SELECT COALESCE(SUM(request_count), 0) FROM auth_rate_limit_windows WHERE endpoint = '/api/auth/login'")"
+          test "$count" = 10
+          echo "Both replicas use the scanned image and the shared login quota reached 10."

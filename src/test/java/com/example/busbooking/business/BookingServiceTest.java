@@ -1,5 +1,6 @@
 package com.example.busbooking.business;
 
+import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.port.repository.TripRepository;
 import com.example.busbooking.business.service.BookingService;
@@ -32,6 +33,7 @@ class BookingServiceTest {
 
     @Mock BookingRepository bookingRepository;
     @Mock TripRepository tripRepository;
+    @Mock BookingConfirmationOutbox confirmationOutbox;
     @InjectMocks BookingService bookingService;
 
     @Test
@@ -50,6 +52,7 @@ class BookingServiceTest {
         assertEquals("booking-key-1", result.getIdempotencyKey());
         assertTrue(result.getExpiresAt().isAfter(result.getBookedAt()));
         verify(tripRepository).updateAvailableSeats(TRIP_ID, -2);
+        verifyNoInteractions(confirmationOutbox);
     }
 
     @Test

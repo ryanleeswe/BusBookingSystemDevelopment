@@ -482,6 +482,18 @@
                     "booking-controller"
                 ],
                 "operationId": "create",
+                "parameters": [
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true,
+                        "description": "Reuse with the same payload to retrieve the same booking.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9._:~-]{1,128}$"
+                        }
+                    }
+                ],
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -493,8 +505,8 @@
                     "required": true
                 },
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "201": {
+                        "description": "Booking created or retrieved for an existing idempotency key",
                         "content": {
                             "*/*": {
                                 "schema": {
@@ -502,6 +514,9 @@
                                 }
                             }
                         }
+                    },
+                    "409": {
+                        "description": "Insufficient seats or idempotency key reused with a different payload"
                     }
                 },
                 "security": [

@@ -42,6 +42,7 @@ public class BookingRepositoryAdapter implements BookingRepository {
         }
         return saved.withSeatNumbers(booking.getSeatNumbers());
     }
+
     public long countConfirmedSeats(Long tripId) {
         return repository.countSeats(tripId, BookingStatus.CONFIRMED, BookingStatus.PENDING);
     }

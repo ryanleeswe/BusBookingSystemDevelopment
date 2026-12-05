@@ -9,6 +9,8 @@ import com.example.busbooking.business.service.*;
 import com.example.busbooking.domain.enums.*;
 import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.*;
+import com.example.busbooking.security.ratelimit.AuthRateLimitProperties;
+import com.example.busbooking.security.ratelimit.PostgresAuthRateLimiter;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -52,6 +54,37 @@ class AuthServiceIntegrationTest {
     @AfterEach
     void cleanFixtures() {
         jdbc.update("DELETE FROM users WHERE email LIKE 'auth.phase1.%@example.com'");
+    }
+
+    @Test
+    void authRateLimitIsSharedAcrossIndependentLimiterInstances() throws Exception {
+        String address = "2001:db8::" + Integer.toHexString(UUID.randomUUID().hashCode() & 0xffff);
+        String path = "/api/auth/login";
+        var properties = new AuthRateLimitProperties();
+        properties.setLoginLimit(1);
+        var first = new PostgresAuthRateLimiter(properties, jdbc);
+        var second = new PostgresAuthRateLimiter(properties, new JdbcTemplate(dataSource));
+        var start = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return first.consume(address, path);
+            });
+            var b = pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return second.consume(address, path);
+            });
+            var decisions = List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
+            assertThat(decisions).filteredOn(decision -> decision.allowed()).hasSize(1);
+            assertThat(decisions).filteredOn(decision -> !decision.allowed()).singleElement()
+                    .satisfies(decision -> assertThat(decision.retryAfterSeconds()).isBetween(1L, 60L));
+            jdbc.update("UPDATE auth_rate_limit_windows SET expires_at = now() WHERE client_address = ?", address);
+            assertThat(second.consume(address, path).allowed()).isTrue();
+        } finally {
+            pool.shutdownNow();
+            jdbc.update("DELETE FROM auth_rate_limit_windows WHERE client_address = ?", address);
+        }
     }
 
     @Test

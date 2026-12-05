@@ -171,7 +171,7 @@ Authorization: Bearer <token>
 }
 ```
 
-Tạo thành công: `201 Created`, response có trạng thái `PENDING`, `expiresAt`, danh sách số ghế và `refundAmount`. Bỏ `seatNumbers` để hệ thống xếp ghế trống. Gửi lại cùng key/cùng request trả về bản ghi ban đầu; cùng key với nội dung khác bị từ chối. Trạng thái hợp lệ: `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; `PENDING` hết hạn tự trả ghế.
+Tạo thành công: `201 Created`, response có trạng thái `PENDING`, `expiresAt`, danh sách số ghế và `refundAmount`. Bỏ `seatNumbers` để hệ thống xếp ghế trống. Gửi lại cùng key/cùng request trả về bản ghi ban đầu; cùng key với nội dung khác trả `409 IDEMPOTENCY_KEY_CONFLICT`. Trạng thái hợp lệ: `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; `PENDING` hết hạn tự trả ghế.
 
 **Tính nhất quán:** `BookingService` dùng `@Transactional`; tạo Booking khóa Trip bằng `PESSIMISTIC_WRITE`, kiểm tra ghế chưa giữ trong `trip_seats`, giảm ghế có điều kiện rồi lưu giữ chỗ. Unique `(trip_id, seat_no)` là bảo vệ cuối ở DB. Hủy/hết hạn khóa Booking rồi Trip, trả ghế và xóa giữ ghế trong cùng transaction. Hết ghế trả `409 INSUFFICIENT_SEATS`; lỗi nghiệp vụ khác theo handler hiện hành.
 

@@ -18,7 +18,7 @@ Thiết kế tách các thực thể theo trách nhiệm để hạn chế trùn
 | `trips` | Lịch khởi hành cụ thể của một tuyến |
 | `bookings` | Đơn đặt vé của người dùng |
 
-> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có migration V1–V17; V17 bổ sung vòng đời booking, idempotency và ghế theo chuyến. Trạng thái database đang chạy chưa được truy vấn để xác minh.
+> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có migration V1–V20; V17 bổ sung vòng đời booking, idempotency và ghế theo chuyến. Trạng thái database đang chạy chưa được truy vấn để xác minh.
 
 ## 2.2. Sơ đồ quan hệ (ERD)
 
@@ -271,7 +271,7 @@ Các khóa `PRIMARY KEY`/`UNIQUE` tạo hoặc dựa trên index tương ứng t
 
 ## 2.6. Migration và vận hành schema
 
-Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 17 file V1–V17 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
+Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với các file V1–V20 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
 
 | Migration | Nội dung đối chiếu từ migration SQL |
 |---|---|
@@ -282,6 +282,9 @@ Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, v�
 | V14 | Ràng buộc duy nhất tuyến theo cặp điểm đi/đến có hướng |
 | V15, V16 | V15 chuẩn hóa/kiểm soát biển số và thêm hai index tăng tốc; V16 bỏ bốn index tăng tốc của V14/V15, giữ toàn bộ ràng buộc toàn vẹn |
 | V17 | Booking `PENDING/CONFIRMED/CANCELLED/EXPIRED`, hạn giữ chỗ, số tiền hoàn, idempotency key/fingerprint, bảng `trip_seats` và backfill ghế cho booking xác nhận cũ |
+| V18 | Hàng đợi gửi email xác nhận booking |
+| V19 | Nhật ký thay đổi vai trò |
+| V20 | Giới hạn tần suất xác thực dùng chung |
 
 Không sửa nội dung migration đã áp dụng trên database đang sử dụng. Nếu cần thay đổi schema, tạo migration mới và kiểm tra tương thích với dữ liệu cũ.
 
