@@ -263,6 +263,23 @@ Các khóa `PRIMARY KEY`/`UNIQUE` tạo hoặc dựa trên index tương ứng t
 
 **Phân biệt thiết kế với triển khai:** Sau V16, các index `idx_routes_destination_id`, `idx_trips_route_id`, `idx_vehicles_operator_id`, `idx_trips_vehicle_id` đã được bỏ theo migration; PK/UNIQUE và các unique index nghiệp vụ được giữ. Không có migration tạo composite index `(route_id, departure_time)`; đây chỉ là lựa chọn tối ưu dự kiến. Trạng thái `pg_indexes` của database đang chạy chưa xác minh.
 
+### 2.5.1. Phân tích truy vấn phân trang chuyến xe
+
+Phân trang hiện áp dụng cho `GET /api/trips` và `GET /api/admin/trips`. Tầng dữ liệu dùng `Pageable`; PostgreSQL trả về một đoạn kết quả theo `LIMIT`/`OFFSET` và thứ tự ổn định `departure_time, id`. Mỗi API định nghĩa truy vấn đếm để cung cấp tổng số bản ghi cho metadata trang; Spring Data có thể suy ra tổng từ nội dung của một số trang và bỏ qua truy vấn đếm ở các trường hợp đó.
+
+| API | Truy vấn nội dung trang | Truy vấn đếm |
+|---|---|---|
+| `GET /api/trips` | Nối `trips` với `routes`, hai `locations`, `vehicles` và `bus_operators`; lọc tùy chọn theo `origin_id`, `destination_id`, khoảng ngày khởi hành | `COUNT(trips)` nối `routes`; dùng cùng bộ lọc điểm đi/đến và ngày |
+| `GET /api/admin/trips` | Cùng nhóm quan hệ hiển thị; lọc tùy chọn theo `route_id`, `status`, ngày khởi hành | `COUNT(trips)` trên bảng chuyến; dùng cùng bộ lọc quản trị |
+
+**Nhận định từ mã nguồn, chưa phải kết quả benchmark:** index unique V14 trên `routes(origin_id, destination_id)` có thể hỗ trợ tìm tuyến theo hai đầu. V16 đã bỏ index đơn `trips(route_id)`, còn schema không có index theo `departure_time`. Vì vậy `trips(route_id, departure_time, id)` là ứng viên để đo cho truy vấn theo tuyến; `trips(departure_time, id)` là ứng viên khác cho truy vấn theo ngày/thứ tự rộng. Không nên thêm cả hai nếu plan và workload không chứng minh lợi ích. Index bắt đầu bằng `status` chỉ nên xét nếu trạng thái lọc đủ chọn lọc trong dữ liệu thực tế.
+
+Các truy vấn dùng điều kiện tùy chọn dạng `skipFilter OR column = value`. Tùy cách PostgreSQL lập plan và giá trị tham số, điều kiện này có thể hạn chế việc dùng index. Phải đo riêng các trường hợp lọc phổ biến, không lọc và trang sâu. `OFFSET` lớn có thể làm PostgreSQL đọc/bỏ qua nhiều dòng; truy vấn đếm cũng có thể chiếm phần đáng kể thời gian trả trang.
+
+**Cách xác minh bắt buộc trước khi chọn index:** lấy SQL và giá trị bind thực tế của cả truy vấn nội dung và truy vấn đếm từ Hibernate, rồi chạy `EXPLAIN (ANALYZE, BUFFERS)` riêng cho từng câu trên database test có dữ liệu giả lập đại diện. So sánh plan trước/sau cùng bộ dữ liệu và tham số; ghi lại thời gian thực thi, actual rows, shared hit/read blocks và các thao tác scan/sort. Fixture seed hiện có 5 chuyến nên không đủ để kết luận hiệu quả index. Tạo migration Flyway mới chỉ khi kết quả đo cho thấy một index đem lại cải thiện rõ; giữ nguyên V14 và V16.
+
+**Trạng thái đo hiện tại:** chưa có plan trước/sau hoặc số đo `EXPLAIN ANALYZE`. Docker Engine hiện chưa khởi chạy được và database test tại `localhost:55433` chưa truy cập được, nên các index trên vẫn là ứng viên, chưa được xác nhận hay thêm vào schema.
+
 ## 2.6. Migration và vận hành schema
 
 Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 16 file V1–V16 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
