@@ -159,6 +159,10 @@ class TripBookingIntegrationTest {
                 .andReturn();
         BookingResponse booking = json.readValue(created.getResponse().getContentAsString(), BookingResponse.class);
         assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId)).isEqualTo(2);
+        mvc.perform(get("/api/trips/{id}", tripId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableSeats").value(2))
+                .andExpect(jsonPath("$.vehicle.seatCapacity").value(10));
 
         mvc.perform(get("/api/bookings/" + booking.id()).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(booking.id()));
@@ -171,8 +175,34 @@ class TripBookingIntegrationTest {
         mvc.perform(delete("/api/bookings/" + booking.id()).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
         assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId)).isEqualTo(4);
+        mvc.perform(get("/api/trips/{id}", tripId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableSeats").value(4));
         mvc.perform(delete("/api/bookings/" + booking.id()).header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("BUSINESS_ERROR"));
+    }
+
+    @Test
+    @Order(11)
+    void concurrentReservationsBothSucceedWhenThereAreTwoSeats() throws Exception {
+        jdbc.update("UPDATE trips SET available_seats = 2 WHERE id = ?", tripId);
+        CyclicBarrier start = new CyclicBarrier(2);
+        Callable<Long> create = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return bookingService.create(userId, tripId, "Passenger", "0901234567", 1).getId();
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Long> first = pool.submit(create);
+            Future<Long> second = pool.submit(create);
+            assertThat(first.get(20, TimeUnit.SECONDS)).isNotEqualTo(second.get(20, TimeUnit.SECONDS));
+            assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId)).isZero();
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM bookings WHERE trip_id = ? AND status = 'CONFIRMED'", Long.class, tripId))
+                    .isEqualTo(2L);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

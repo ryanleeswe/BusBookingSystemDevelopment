@@ -2,6 +2,7 @@
 package com.example.busbooking.data.repository;
 
 import com.example.busbooking.data.entity.TripEntity;
+import com.example.busbooking.domain.model.Trip;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -9,12 +10,28 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 public interface SpringDataTripRepository
         extends JpaRepository<TripEntity, Long> {
+
+    String TRIP_DETAILS = """
+        SELECT new com.example.busbooking.domain.model.Trip(
+            t.id, t.routeId, t.vehicleId, t.departureTime, t.arrivalTime, t.price, t.availableSeats, t.status,
+            new com.example.busbooking.domain.model.RouteSummary(
+                origin.name, destination.name, r.estimatedDurationMinutes),
+            new com.example.busbooking.domain.model.VehicleSummary(
+                v.vehicleType, v.seatCapacity, op.name))
+        FROM TripEntity t
+        JOIN t.route r
+        JOIN r.origin origin
+        JOIN r.destination destination
+        JOIN t.vehicle v
+        JOIN v.operator op
+        """;
 
     @Query("""
         SELECT t FROM TripEntity t
@@ -32,8 +49,7 @@ public interface SpringDataTripRepository
                                   LocalDateTime start, LocalDateTime end,
                                   boolean skipRoute, boolean skipStatus, boolean skipDate);
 
-    // Giữ nguyên API mà RepositoryAdapter đang sử dụng
-    default List<TripEntity> search(
+    default List<Trip> search(
             Long originId,
             Long destinationId,
             LocalDateTime departureDate,
@@ -56,14 +72,7 @@ public interface SpringDataTripRepository
         );
     }
 
-    @Query("""
-        SELECT t
-        FROM TripEntity t
-        JOIN FETCH t.route r
-        JOIN FETCH r.origin
-        JOIN FETCH r.destination
-        JOIN FETCH t.vehicle v
-        JOIN FETCH v.operator
+    @Query(TRIP_DETAILS + """
         WHERE (:skipOrigin = true OR r.origin.id = :originId)
           AND (:skipDestination = true OR r.destination.id = :destinationId)
           AND (
@@ -75,7 +84,7 @@ public interface SpringDataTripRepository
           )
         ORDER BY t.departureTime ASC
         """)
-    List<TripEntity> searchFiltered(
+    List<Trip> searchFiltered(
             @Param("originId") Long originId,
             @Param("destinationId") Long destinationId,
             @Param("departureDate") LocalDateTime departureDate,
@@ -85,17 +94,10 @@ public interface SpringDataTripRepository
             @Param("skipDate") boolean skipDate
     );
 
-    @Query("""
-        SELECT t
-        FROM TripEntity t
-        JOIN FETCH t.route r
-        JOIN FETCH r.origin
-        JOIN FETCH r.destination
-        JOIN FETCH t.vehicle v
-        JOIN FETCH v.operator
+    @Query(TRIP_DETAILS + """
         WHERE t.id = :tripId
         """)
-    Optional<TripEntity> findDetailedById(
+    Optional<Trip> findDetailedById(
             @Param("tripId") Long tripId
     );
 
@@ -110,6 +112,33 @@ public interface SpringDataTripRepository
     Optional<TripEntity> findByIdForUpdate(
             @Param("tripId") Long tripId
     );
+
+    // Lock the current trip row before deciding the outcome, including rejections.
+    @Query(value = """
+        WITH locked_trip AS (
+            SELECT id, status, price, available_seats
+            FROM trips
+            WHERE id = :tripId
+            FOR NO KEY UPDATE
+        ), reservation AS (
+            UPDATE trips
+            SET available_seats = trips.available_seats - :quantity
+            FROM locked_trip
+            WHERE trips.id = locked_trip.id
+              AND locked_trip.status = 'SCHEDULED'
+              AND locked_trip.available_seats >= :quantity
+            RETURNING trips.id
+        )
+        SELECT locked_trip.status, locked_trip.price, reservation.id IS NOT NULL AS reserved
+        FROM locked_trip LEFT JOIN reservation USING (id)
+        """, nativeQuery = true)
+    Optional<SeatReservationRow> reserveSeats(@Param("tripId") Long tripId, @Param("quantity") int quantity);
+
+    interface SeatReservationRow {
+        String getStatus();
+        BigDecimal getPrice();
+        boolean isReserved();
+    }
 
     @Modifying
     @Query("""

@@ -37,20 +37,17 @@ public class BookingService {
     public Booking create(Long userId, Long tripId, String passengerName,
                           String passengerPhone, int quantity) {
         if (quantity <= 0) throw new BusinessException("Quantity must be greater than zero");
-        Trip trip = tripRepository.findByIdForUpdate(tripId)
+        var reservation = tripRepository.reserveSeats(tripId, quantity)
                 .orElseThrow(() -> new ResourceNotFoundException("Trip not found with id: " + tripId));
-        if (trip.getStatus() != TripStatus.SCHEDULED) {
+        if (reservation.status() != TripStatus.SCHEDULED) {
             throw new BusinessException("Trip is not available for booking");
         }
-        if (trip.getAvailableSeats() < quantity) {
+        if (!reservation.reserved()) {
             throw new InsufficientSeatsException("Not enough available seats");
         }
-        if (!tripRepository.updateAvailableSeats(tripId, -quantity)) {
-            throw new InsufficientSeatsException("Not enough available seats");
-        }
-        BigDecimal total = trip.getPrice().multiply(BigDecimal.valueOf(quantity));
+        BigDecimal total = reservation.price().multiply(BigDecimal.valueOf(quantity));
         Booking booking = new Booking(null, "BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20), userId, tripId,
-                passengerName, passengerPhone, quantity, trip.getPrice(), total,
+                passengerName, passengerPhone, quantity, reservation.price(), total,
                 BookingStatus.CONFIRMED, LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
         Booking saved = bookingRepository.save(booking);
         confirmationOutbox.append(new BookingConfirmed(saved.getId(), saved.getBookingCode(), saved.getUserId()));

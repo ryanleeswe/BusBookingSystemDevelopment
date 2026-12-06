@@ -1,13 +1,15 @@
 package com.example.busbooking.business.port.repository;
 
+import com.example.busbooking.domain.enums.TripStatus;
 import com.example.busbooking.domain.model.Trip;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
 public interface TripRepository {
-    List<Trip> findForAdmin(Long routeId, com.example.busbooking.domain.enums.TripStatus status, LocalDate departureDate);
+    List<Trip> findForAdmin(Long routeId, TripStatus status, LocalDate departureDate);
 
     Trip save(Trip trip);
 
@@ -21,5 +23,9 @@ public interface TripRepository {
 
     Optional<Trip> findByIdForUpdate(Long tripId);
 
+    Optional<SeatReservation> reserveSeats(Long tripId, int quantity);
+
     boolean updateAvailableSeats(Long tripId, int seatDelta);
+
+    record SeatReservation(TripStatus status, BigDecimal price, boolean reserved) {}
 }
