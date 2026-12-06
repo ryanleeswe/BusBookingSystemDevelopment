@@ -18,7 +18,7 @@ Thiết kế tách các thực thể theo trách nhiệm để hạn chế trùn
 | `trips` | Lịch khởi hành cụ thể của một tuyến |
 | `bookings` | Đơn đặt vé của người dùng |
 
-> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có 16 migration liên tục V1–V16; V16 bỏ bốn index tăng tốc của V14/V15 và giữ các ràng buộc toàn vẹn. Trạng thái database đang chạy chưa được truy vấn để xác minh.
+> **Nguồn chính xác của schema:** Các file Flyway migration trong `src/main/resources/db/migration/`, được cấu hình bằng `spring.flyway.locations`. Source hiện có 17 migration liên tục V1–V17; V16 bỏ bốn index tăng tốc của V14/V15 và V17 thêm lại index `trips(route_id)` theo kết quả benchmark. Database test đã xác nhận schema ở V17.
 
 ## 2.2. Sơ đồ quan hệ (ERD)
 
@@ -261,7 +261,7 @@ Các khóa `PRIMARY KEY`/`UNIQUE` tạo hoặc dựa trên index tương ứng t
 | Lịch sử đặt vé | `bookings.user_id` |
 | Danh sách booking của chuyến | `bookings.trip_id` |
 
-**Phân biệt thiết kế với triển khai:** Sau V16, các index `idx_routes_destination_id`, `idx_trips_route_id`, `idx_vehicles_operator_id`, `idx_trips_vehicle_id` đã được bỏ theo migration; PK/UNIQUE và các unique index nghiệp vụ được giữ. Không có migration tạo composite index `(route_id, departure_time)`; đây chỉ là lựa chọn tối ưu dự kiến. Trạng thái `pg_indexes` của database đang chạy chưa xác minh.
+**Phân biệt thiết kế với triển khai:** V16 bỏ các index `idx_routes_destination_id`, `idx_trips_route_id`, `idx_vehicles_operator_id`, `idx_trips_vehicle_id`; PK/UNIQUE và các unique index nghiệp vụ được giữ. V17 chỉ tạo lại `idx_trips_route_id` sau khi benchmark xác nhận lợi ích. Không tạo index ghép `(route_id, departure_time)`.
 
 ### 2.5.1. Phân tích truy vấn phân trang chuyến xe
 
@@ -272,17 +272,30 @@ Phân trang hiện áp dụng cho `GET /api/trips` và `GET /api/admin/trips`. T
 | `GET /api/trips` | Nối `trips` với `routes`, hai `locations`, `vehicles` và `bus_operators`; lọc tùy chọn theo `origin_id`, `destination_id`, khoảng ngày khởi hành | `COUNT(trips)` nối `routes`; dùng cùng bộ lọc điểm đi/đến và ngày |
 | `GET /api/admin/trips` | Cùng nhóm quan hệ hiển thị; lọc tùy chọn theo `route_id`, `status`, ngày khởi hành | `COUNT(trips)` trên bảng chuyến; dùng cùng bộ lọc quản trị |
 
-**Nhận định từ mã nguồn, chưa phải kết quả benchmark:** index unique V14 trên `routes(origin_id, destination_id)` có thể hỗ trợ tìm tuyến theo hai đầu. V16 đã bỏ index đơn `trips(route_id)`, còn schema không có index theo `departure_time`. Vì vậy `trips(route_id, departure_time, id)` là ứng viên để đo cho truy vấn theo tuyến; `trips(departure_time, id)` là ứng viên khác cho truy vấn theo ngày/thứ tự rộng. Không nên thêm cả hai nếu plan và workload không chứng minh lợi ích. Index bắt đầu bằng `status` chỉ nên xét nếu trạng thái lọc đủ chọn lọc trong dữ liệu thực tế.
+**Kết luận từ plan:** unique index V14 `routes(origin_id, destination_id)` được dùng để tìm tuyến theo hai đầu. Trên database V16 ban đầu, `trips` bị quét toàn bảng. Đã so sánh index đơn `trips(route_id)` với ứng viên ghép `(route_id, departure_time, id)`. Index đơn giảm mạnh thời gian và số buffer cho cả truy vấn trang lẫn count. Index ghép có thể giới hạn thêm khoảng ngày trong index, nhưng với workload đo được không cho thấy lợi ích ổn định đủ để biện minh cho index rộng hơn. Migration V17 thêm lại index hẹp `idx_trips_route_id`; V14 và V16 không bị sửa.
 
 Các truy vấn dùng điều kiện tùy chọn dạng `skipFilter OR column = value`. Tùy cách PostgreSQL lập plan và giá trị tham số, điều kiện này có thể hạn chế việc dùng index. Phải đo riêng các trường hợp lọc phổ biến, không lọc và trang sâu. `OFFSET` lớn có thể làm PostgreSQL đọc/bỏ qua nhiều dòng; truy vấn đếm cũng có thể chiếm phần đáng kể thời gian trả trang.
 
-**Cách xác minh bắt buộc trước khi chọn index:** lấy SQL và giá trị bind thực tế của cả truy vấn nội dung và truy vấn đếm từ Hibernate, rồi chạy `EXPLAIN (ANALYZE, BUFFERS)` riêng cho từng câu trên database test có dữ liệu giả lập đại diện. So sánh plan trước/sau cùng bộ dữ liệu và tham số; ghi lại thời gian thực thi, actual rows, shared hit/read blocks và các thao tác scan/sort. Fixture seed hiện có 5 chuyến nên không đủ để kết luận hiệu quả index. Tạo migration Flyway mới chỉ khi kết quả đo cho thấy một index đem lại cải thiện rõ; giữ nguyên V14 và V16.
+#### Kết quả benchmark PostgreSQL
 
-**Trạng thái đo hiện tại:** chưa có plan trước/sau hoặc số đo `EXPLAIN ANALYZE`. Docker Engine hiện chưa khởi chạy được và database test tại `localhost:55433` chưa truy cập được, nên các index trên vẫn là ứng viên, chưa được xác nhận hay thêm vào schema.
+Đo ngày 06-12-2026 trên PostgreSQL 16.16 trong database test sau Flyway V16 (trước) và V17 (sau), với cùng fixture giả lập gồm 100.000 chuyến, 900 tuyến, 100 xe và 10 nhà xe. Không dùng dữ liệu người dùng thật. Lấy SQL do Hibernate sinh cho `GET /api/trips`; tham số là `originId=181`, `destinationId=211`, `page=0`, `size=20`. Trường hợp có ngày dùng `departureDate=2026-03-27` (khoảng `[2026-03-27 00:00, 2026-03-28 00:00)`). Truy vấn nội dung lấy đủ các quan hệ fetch và sort theo `departure_time, id`; count dùng đúng bộ lọc nhưng chỉ nối `trips` với `routes`.
+
+| Workload | Trước V17: thời gian / shared buffers | Sau V17: thời gian / shared buffers | Plan chính sau V17 |
+|---|---:|---:|---|
+| Trang, không lọc ngày | 12.661 ms / 1,252 hit | 0.530 ms / 21 hit | Index Scan `idx_trips_route_id`, lấy 112 chuyến rồi sort top-N để trả 20 |
+| Count, không lọc ngày | 10.839 ms / 1,238 hit | 0.096 ms / 7 hit | Index Scan theo `route_id`, đếm 112 chuyến |
+| Trang, lọc ngày | 8.734 ms / 1,257 hit | 0.106 ms / 19 hit | Index Scan theo `route_id`, lọc còn 2 chuyến rồi sort |
+| Count, lọc ngày | 7.371 ms / 1,241 hit | 0.029 ms / 7 hit | Index Scan theo `route_id`, lọc ngày còn 2 chuyến |
+
+Toàn bộ plan trên đều có `shared read=0`; số buffer ở bảng là `shared hit`, tức trang dữ liệu đã nằm trong cache PostgreSQL. Trước V17, plan quét 100.000 dòng `trips`; với lọc ngày, 99.726 dòng bị loại bởi điều kiện thời gian. Sau V17, truy vấn đọc các dòng theo tuyến (112 dòng); truy vấn có ngày loại thêm 110 dòng. Sort vẫn còn do các phép join, nhưng chỉ sort 112 dòng hoặc 2 dòng. Thời gian là `Execution Time` của EXPLAIN, không gồm thời gian HTTP.
+
+Thử thêm index ghép `(route_id, departure_time, id)` cho thấy index có thể áp dụng khoảng ngày ngay trong Index Cond và count có thể dùng Index Only Scan, nhưng các phép đo dưới một mili giây dao động và không cho thấy lợi ích nhất quán so với index hẹp. Chọn một index `route_id` để giảm chi phí lưu trữ và ghi. Kết luận này áp dụng cho workload tìm theo hai đầu tuyến trên fixture đã nêu; chưa benchmark trang sâu, bộ lọc trạng thái quản trị, hay phân bố dữ liệu production.
+
+Fixture có thể dựng lại bằng [`load-tests/sql/pagination_benchmark_seed.sql`](../load-tests/sql/pagination_benchmark_seed.sql). Sau migration V17, `GET /api/trips` trả HTTP 200 và header tổng lần lượt là 112 (không ngày) và 2 (có ngày). Test liên quan: `TripServiceTest`, `AdminTripServiceTest`, `TripRepositoryAdapterTest` — 24 tests passed, 0 failures/errors. Chi tiết implementation phân trang vẫn giữ `PageResult` riêng ở business; Spring `Page` chỉ nằm tại data adapter/repository.
 
 ## 2.6. Migration và vận hành schema
 
-Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 16 file V1–V16 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
+Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, với 17 file V1–V17 trong source. Các mốc thay đổi đáng chú ý đã đối chiếu migration là:
 
 | Migration | Nội dung đối chiếu từ migration SQL |
 |---|---|
@@ -292,6 +305,7 @@ Schema được quản lý bởi **Flyway** khi ứng dụng khởi động, v�
 | V13 | Chuẩn hóa và kiểm soát trùng nhà xe |
 | V14 | Ràng buộc duy nhất tuyến theo cặp điểm đi/đến có hướng |
 | V15, V16 | V15 chuẩn hóa/kiểm soát biển số và thêm hai index tăng tốc; V16 bỏ bốn index tăng tốc của V14/V15, giữ toàn bộ ràng buộc toàn vẹn |
+| V17 | Thêm lại index hẹp `idx_trips_route_id` trên `trips(route_id)` theo EXPLAIN workload phân trang |
 
 Không sửa nội dung migration đã áp dụng trên database đang sử dụng. Nếu cần thay đổi schema, tạo migration mới và kiểm tra tương thích với dữ liệu cũ.
 
