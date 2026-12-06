@@ -108,22 +108,9 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 
 > **Lưu ý:** Không commit `.env`, mật khẩu, JWT/OTP secret hay dữ liệu cá nhân thật. Khi thay đổi database, tạo migration Flyway mới thay vì sửa migration đã áp dụng.
 
-### Báo cáo benchmark PostgreSQL cho phân trang
-
-Đã chạy `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL 16.16 với fixture tổng hợp 100.000 chuyến, lấy SQL thực tế và bind values từ Hibernate. So sánh cùng bộ dữ liệu, query và bộ lọc trước/sau migration mới [V17](src/main/resources/db/migration/V17__index_trips_route_for_search.sql). Các số dưới đây là `Execution Time`; buffer đều là `shared hit`, `shared read=0` do cache PostgreSQL đã được làm nóng.
-
-| Truy vấn | Trước V17: thời gian / buffers | Sau V17: thời gian / buffers |
-|---|---:|---:|
-| Nội dung trang, lọc điểm đi/đến | 12.661 ms / 1,252 | 0.530 ms / 21 |
-| Đếm tổng, lọc điểm đi/đến | 10.839 ms / 1,238 | 0.096 ms / 7 |
-| Nội dung trang, thêm ngày khởi hành | 8.734 ms / 1,257 | 0.106 ms / 19 |
-| Đếm tổng, thêm ngày khởi hành | 7.371 ms / 1,241 | 0.029 ms / 7 |
-
-Plan trước V17 quét 100.000 dòng `trips`; sau V17 dùng index đơn `idx_trips_route_id` trên `trips(route_id)`. Chọn index hẹp này vì đủ giảm scan cho cả page và count; index ghép thêm thời gian chưa cho thấy mức cải thiện ổn định đủ để tăng chi phí lưu trữ/ghi. Test `TripServiceTest`, `AdminTripServiceTest`, `TripRepositoryAdapterTest`: **24 passed, 0 failed**. Dataset, plan details, số dòng và giới hạn phép đo được ghi tại [phân tích truy vấn phân trang trong tài liệu database](docs/02-database-design.md#251-phan-tich-truy-van-phan-trang-chuyen-xe).
-
 ### Gợi ý cải tiến cho Pha 2
 
-- **PostgreSQL và tìm kiếm chuyến xe:** API liệt kê chuyến công khai và quản trị đã phân trang trực tiếp trong PostgreSQL (mặc định 20, tối đa 100 kết quả/trang). Benchmark và index được chọn được báo cáo ở phần trên và trong [`docs/02-database-design.md`, mục 2.5.1](docs/02-database-design.md#251-phan-tich-truy-van-phan-trang-chuyen-xe).
+- **PostgreSQL và tìm kiếm chuyến xe:** API liệt kê chuyến công khai và quản trị đã phân trang trực tiếp trong PostgreSQL (mặc định 20, tối đa 100 kết quả/trang). Số liệu EXPLAIN, workload, plan và kiểm thử được ghi trong [báo cáo benchmark phân trang PostgreSQL](docs/postgresql-pagination-benchmark-report.md); phần thiết kế database tại [`docs/02-database-design.md`, mục 2.5.1](docs/02-database-design.md#251-phan-tich-truy-van-phan-trang-chuyen-xe) liên kết đến báo cáo.
 - **Booking đồng thời:** Pha 1 đã có transaction, khóa bi quan và cập nhật ghế có điều kiện; khi tải lớn, cần đo thời gian chờ khóa để tối ưu thời gian giữ khóa, timeout và connection pool. Cân nhắc cơ chế idempotency để tránh tạo booking lặp khi client gửi lại yêu cầu.
 - **Redis Cache cho API đọc:** Các lượt đọc lặp lại có thể làm tăng tải PostgreSQL; cân nhắc cache địa điểm và kết quả tìm chuyến với TTL, cơ chế vô hiệu hóa khi dữ liệu thay đổi. Số ghế khi đặt vé vẫn phải được kiểm tra và cập nhật tại database trong transaction.
 - **Monitoring và logging:** Bổ sung metric độ trễ API, lỗi, connection pool và thời gian chờ khóa để hỗ trợ phát hiện điểm nghẽn. Chuẩn hóa log có mã liên kết request và cảnh báo, đồng thời che thông tin nhạy cảm.

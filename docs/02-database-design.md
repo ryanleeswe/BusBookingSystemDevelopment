@@ -276,22 +276,9 @@ Phân trang hiện áp dụng cho `GET /api/trips` và `GET /api/admin/trips`. T
 
 Các truy vấn dùng điều kiện tùy chọn dạng `skipFilter OR column = value`. Tùy cách PostgreSQL lập plan và giá trị tham số, điều kiện này có thể hạn chế việc dùng index. Phải đo riêng các trường hợp lọc phổ biến, không lọc và trang sâu. `OFFSET` lớn có thể làm PostgreSQL đọc/bỏ qua nhiều dòng; truy vấn đếm cũng có thể chiếm phần đáng kể thời gian trả trang.
 
-#### Kết quả benchmark PostgreSQL
+#### Báo cáo benchmark và bằng chứng
 
-Đo ngày 06-12-2026 trên PostgreSQL 16.16 trong database test sau Flyway V16 (trước) và V17 (sau), với cùng fixture giả lập gồm 100.000 chuyến, 900 tuyến, 100 xe và 10 nhà xe. Không dùng dữ liệu người dùng thật. Lấy SQL do Hibernate sinh cho `GET /api/trips`; tham số là `originId=181`, `destinationId=211`, `page=0`, `size=20`. Trường hợp có ngày dùng `departureDate=2026-03-27` (khoảng `[2026-03-27 00:00, 2026-03-28 00:00)`). Truy vấn nội dung lấy đủ các quan hệ fetch và sort theo `departure_time, id`; count dùng đúng bộ lọc nhưng chỉ nối `trips` với `routes`.
-
-| Workload | Trước V17: thời gian / shared buffers | Sau V17: thời gian / shared buffers | Plan chính sau V17 |
-|---|---:|---:|---|
-| Trang, không lọc ngày | 12.661 ms / 1,252 hit | 0.530 ms / 21 hit | Index Scan `idx_trips_route_id`, lấy 112 chuyến rồi sort top-N để trả 20 |
-| Count, không lọc ngày | 10.839 ms / 1,238 hit | 0.096 ms / 7 hit | Index Scan theo `route_id`, đếm 112 chuyến |
-| Trang, lọc ngày | 8.734 ms / 1,257 hit | 0.106 ms / 19 hit | Index Scan theo `route_id`, lọc còn 2 chuyến rồi sort |
-| Count, lọc ngày | 7.371 ms / 1,241 hit | 0.029 ms / 7 hit | Index Scan theo `route_id`, lọc ngày còn 2 chuyến |
-
-Toàn bộ plan trên đều có `shared read=0`; số buffer ở bảng là `shared hit`, tức trang dữ liệu đã nằm trong cache PostgreSQL. Trước V17, plan quét 100.000 dòng `trips`; với lọc ngày, 99.726 dòng bị loại bởi điều kiện thời gian. Sau V17, truy vấn đọc các dòng theo tuyến (112 dòng); truy vấn có ngày loại thêm 110 dòng. Sort vẫn còn do các phép join, nhưng chỉ sort 112 dòng hoặc 2 dòng. Thời gian là `Execution Time` của EXPLAIN, không gồm thời gian HTTP.
-
-Thử thêm index ghép `(route_id, departure_time, id)` cho thấy index có thể áp dụng khoảng ngày ngay trong Index Cond và count có thể dùng Index Only Scan, nhưng các phép đo dưới một mili giây dao động và không cho thấy lợi ích nhất quán so với index hẹp. Chọn một index `route_id` để giảm chi phí lưu trữ và ghi. Kết luận này áp dụng cho workload tìm theo hai đầu tuyến trên fixture đã nêu; chưa benchmark trang sâu, bộ lọc trạng thái quản trị, hay phân bố dữ liệu production.
-
-Fixture có thể dựng lại bằng [`load-tests/sql/pagination_benchmark_seed.sql`](../load-tests/sql/pagination_benchmark_seed.sql). Sau migration V17, `GET /api/trips` trả HTTP 200 và header tổng lần lượt là 112 (không ngày) và 2 (có ngày). Test liên quan: `TripServiceTest`, `AdminTripServiceTest`, `TripRepositoryAdapterTest` — 24 tests passed, 0 failures/errors. Chi tiết implementation phân trang vẫn giữ `PageResult` riêng ở business; Spring `Page` chỉ nằm tại data adapter/repository.
+Kết quả `EXPLAIN (ANALYZE, BUFFERS)`, workload/bind values, row counts, shared buffers, migration và kiểm thử được ghi thành báo cáo riêng tại [Báo cáo đo hiệu năng PostgreSQL cho phân trang chuyến xe](postgresql-pagination-benchmark-report.md). Fixture giả lập nằm tại [`load-tests/sql/pagination_benchmark_seed.sql`](../load-tests/sql/pagination_benchmark_seed.sql). Business tiếp tục dùng `PageResult` riêng; Spring `Page` chỉ nằm tại data adapter/repository.
 
 ## 2.6. Migration và vận hành schema
 
