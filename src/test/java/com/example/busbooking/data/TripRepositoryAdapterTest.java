@@ -1,7 +1,6 @@
 package com.example.busbooking.data;
 
 import com.example.busbooking.data.adapter.TripRepositoryAdapter;
-import com.example.busbooking.data.entity.TripEntity;
 import com.example.busbooking.data.mapper.TripPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataTripRepository;
 import com.example.busbooking.config.LockWaitMetrics;
@@ -46,16 +45,14 @@ class TripRepositoryAdapterTest {
 
     @Test
     void search_withDateUsesHalfOpenWholeDayRange() {
-        TripEntity entity = mock(TripEntity.class);
         when(repository.search(eq(1L), eq(2L),
                 eq(LocalDate.of(2026, 10, 25).atStartOfDay()),
                 eq(LocalDate.of(2026, 10, 26).atStartOfDay())))
-                .thenReturn(List.of(entity));
-        when(mapper.toDomain(entity)).thenReturn(trip);
+                .thenReturn(List.of(trip));
         TripRepositoryAdapter adapter = new TripRepositoryAdapter(repository, mapper, lockWaitMetrics);
 
         assertEquals(List.of(trip), adapter.search(1L, 2L, LocalDate.of(2026, 10, 25)));
 
-        verify(mapper).toDomain(entity);
+        verifyNoInteractions(mapper);
     }
 }

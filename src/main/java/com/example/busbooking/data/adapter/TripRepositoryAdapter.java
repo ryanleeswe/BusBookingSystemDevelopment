@@ -5,6 +5,7 @@ import com.example.busbooking.config.LockWaitMetrics;
 import com.example.busbooking.data.entity.TripEntity;
 import com.example.busbooking.data.mapper.TripPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataTripRepository;
+import com.example.busbooking.domain.enums.TripStatus;
 import com.example.busbooking.domain.model.Trip;
 import org.springframework.stereotype.Component;
 
@@ -32,7 +33,7 @@ public class TripRepositoryAdapter implements TripRepository {
     }
 
     @Override
-    public List<Trip> findForAdmin(Long routeId, com.example.busbooking.domain.enums.TripStatus status,
+    public List<Trip> findForAdmin(Long routeId, TripStatus status,
                                    LocalDate departureDate) {
         return springDataTripRepository.findForAdmin(routeId, status,
                 departureDate == null ? null : departureDate.atStartOfDay(),
@@ -60,23 +61,17 @@ public class TripRepositoryAdapter implements TripRepository {
             Long destinationId,
             LocalDate departureDate) {
 
-        List<TripEntity> entities =
-                springDataTripRepository.search(
-                        originId,
-                        destinationId,
-                        departureDate == null ? null : departureDate.atStartOfDay(),
-                        departureDate == null ? null : departureDate.plusDays(1).atStartOfDay()
-                );
-
-        return entities.stream()
-                .map(tripPersistenceMapper::toDomain)
-                .toList();
+        return springDataTripRepository.search(
+                originId,
+                destinationId,
+                departureDate == null ? null : departureDate.atStartOfDay(),
+                departureDate == null ? null : departureDate.plusDays(1).atStartOfDay()
+        );
     }
 
     @Override
     public Optional<Trip> findById(Long tripId) {
-        return springDataTripRepository.findDetailedById(tripId)
-                .map(tripPersistenceMapper::toDomain);
+        return springDataTripRepository.findDetailedById(tripId);
     }
 
     @Override

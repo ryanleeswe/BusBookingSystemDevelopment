@@ -1,0 +1,66 @@
+{
+  "timestamp_utc": "2026-12-05T15:37:45.588481+00:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_model": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "logical_cpus": 12,
+  "process_affinity_cpus": null,
+  "cpu_quota": null,
+  "ram_total_gib": 15.63,
+  "jar_filename": "busbooking-0.0.1-SNAPSHOT.jar",
+  "jar_sha256": "380712896cc1203e1e4930753f18b8c1dfa881e803dce81526de9acae2a42f64",
+  "historical_jar_match": false,
+  "seed_filename": "busbooking_seed.sql",
+  "seed_sha256": "70f71f44ad379978ba41d65f64e5321d0e466314f8cc198527054da66ef626ac",
+  "script_sha256": {
+    "phase1_replay.py": "51f2d7c9de0487f0cffa60d3815aa915abf100a7025dd0f04ad827c5e22b0130",
+    "get_trip_locust.py": "e71ea791779b501ea80449aa05d83889a81a4b00b23a180680a9942cf65cd464",
+    "post_booking_locust.py": "3b654af154f9b216ff5ba0061e652dd901dc7f6227349f70f6f43d68ef0979a8"
+  },
+  "java_version": "java version \"21.0.12\" 2026-07-21 LTS",
+  "jvm_args": [
+    "-Xms256m",
+    "-Xmx1024m",
+    "-Duser.timezone=UTC"
+  ],
+  "profile": "dev",
+  "postgres_client_version": "psql (PostgreSQL) 16.16 (Debian 16.16-1.pgdg13+1)",
+  "postgres_settings": {
+    "server_version": "16.16 (Debian 16.16-1.pgdg13+1)",
+    "max_connections": "100",
+    "shared_buffers": "128MB",
+    "TimeZone": "UTC",
+    "synchronous_commit": "on",
+    "fsync": "on",
+    "lc_collate": "en_US.utf8",
+    "lc_ctype": "en_US.utf8"
+  },
+  "python_version": "3.12.14",
+  "psutil_version": "7.2.2",
+  "requests_version": "2.34.2",
+  "locust_version": "locust 2.47.0 from D:\\Code\\KTPM\\Bus Booking System\\target\\phase2-tools\\python\\locust (Python 3.12.14)",
+  "get_users": [
+    1,
+    5,
+    10,
+    20
+  ],
+  "post_users": 20,
+  "duration_seconds": 60,
+  "spawn_rate_rule": "min(users, 5)",
+  "stop_timeout_seconds": 5,
+  "wait_time_seconds": [
+    0.2,
+    0.6
+  ],
+  "get_detail_id": 3,
+  "preliminary_booking_trips": 200,
+  "measured_booking_trips": 1000,
+  "seats_per_trip": 4,
+  "get_task_weights": {
+    "list": 3,
+    "detail": 1
+  },
+  "stats_cutoff": "Locust *_stats.csv snapshot, including ramp-up",
+  "resources": "Java process only, psutil ~1s, mean per-core CPU %, maximum RSS in MiB",
+  "postgres_placement": "Docker container"
+}

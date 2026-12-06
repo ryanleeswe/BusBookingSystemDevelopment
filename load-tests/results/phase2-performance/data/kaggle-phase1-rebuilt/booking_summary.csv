@@ -1,0 +1,2 @@
+workload,users,duration_seconds,requests,failures,error_pct,rps,avg_ms,p50_ms,p95_ms,p99_ms,java_cpu_avg_pct,java_rss_max_mib,exit_code
+booking_u20,20,60,2775,0,0.0,46.99995957884957,13.811994885046,12.0,23.0,39.0,71.05483870967743,571.49609375,0
