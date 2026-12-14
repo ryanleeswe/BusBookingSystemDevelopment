@@ -2,14 +2,19 @@ package com.example.busbooking.data.adapter;
 
 import com.example.busbooking.business.port.repository.TripRepository;
 import com.example.busbooking.config.LockWaitMetrics;
+import com.example.busbooking.business.command.PageQuery;
+import com.example.busbooking.business.result.PageResult;
 import com.example.busbooking.data.entity.TripEntity;
 import com.example.busbooking.data.mapper.TripPersistenceMapper;
 import com.example.busbooking.data.repository.SpringDataTripRepository;
 import com.example.busbooking.domain.enums.TripStatus;
 import com.example.busbooking.domain.model.Trip;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,6 +48,17 @@ public class TripRepositoryAdapter implements TripRepository {
     }
 
     @Override
+    public PageResult<Trip> findForAdminPage(Long routeId, com.example.busbooking.domain.enums.TripStatus status,
+                                             LocalDate departureDate, PageQuery pageQuery) {
+        LocalDateTime start = departureDate == null ? null : departureDate.atStartOfDay();
+        LocalDateTime end = departureDate == null ? null : departureDate.plusDays(1).atStartOfDay();
+        Page<TripEntity> page = springDataTripRepository.findForAdminPage(routeId, status, start, end,
+                routeId == null, status == null, departureDate == null,
+                PageRequest.of(pageQuery.page(), pageQuery.size()));
+        return toPageResult(page);
+    }
+
+    @Override
     public Trip save(Trip trip) {
         TripEntity entity = trip.getId() == null ? new TripEntity()
                 : springDataTripRepository.findById(trip.getId()).orElseThrow();
@@ -67,6 +83,22 @@ public class TripRepositoryAdapter implements TripRepository {
                 departureDate == null ? null : departureDate.atStartOfDay(),
                 departureDate == null ? null : departureDate.plusDays(1).atStartOfDay()
         );
+    }
+
+    @Override
+    public PageResult<Trip> searchPage(Long originId, Long destinationId, LocalDate departureDate,
+                                       PageQuery pageQuery) {
+        LocalDateTime start = departureDate == null ? null : departureDate.atStartOfDay();
+        LocalDateTime end = departureDate == null ? null : departureDate.plusDays(1).atStartOfDay();
+        Page<TripEntity> page = springDataTripRepository.searchPage(originId, destinationId, start, end,
+                originId == null, destinationId == null, departureDate == null,
+                PageRequest.of(pageQuery.page(), pageQuery.size()));
+        return toPageResult(page);
+    }
+
+    private PageResult<Trip> toPageResult(Page<TripEntity> page) {
+        return new PageResult<>(page.getContent().stream().map(tripPersistenceMapper::toDomain).toList(),
+                page.getNumber(), page.getSize(), page.getTotalElements());
     }
 
     @Override
