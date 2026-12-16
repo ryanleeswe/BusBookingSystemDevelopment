@@ -12,6 +12,7 @@ import com.example.busbooking.domain.exception.InsufficientSeatsException;
 import com.example.busbooking.domain.model.Booking;
 import com.example.busbooking.domain.model.Trip;
 import com.example.busbooking.domain.model.VehicleSummary;
+import com.example.busbooking.domain.service.BookingCancellationPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -34,6 +35,7 @@ class BookingServiceTest {
     @Mock BookingRepository bookingRepository;
     @Mock TripRepository tripRepository;
     @Mock BookingConfirmationOutbox confirmationOutbox;
+    @Mock BookingCancellationPolicy cancellationPolicy;
     @InjectMocks BookingService bookingService;
 
     @Test
@@ -108,6 +110,8 @@ class BookingServiceTest {
         when(tripRepository.findByIdForUpdate(TRIP_ID)).thenReturn(Optional.of(trip));
         when(tripRepository.updateAvailableSeats(TRIP_ID, 2)).thenReturn(true);
         when(bookingRepository.save(any(Booking.class))).thenAnswer(call -> call.getArgument(0));
+        when(cancellationPolicy.refundFor(any(BigDecimal.class), any(LocalDateTime.class),
+                any(LocalDateTime.class))).thenReturn(new BigDecimal("200000.00"));
 
         Booking cancelled = bookingService.cancel(USER_ID, false, BOOKING_ID);
 
@@ -123,6 +127,9 @@ class BookingServiceTest {
         Trip trip = scheduledTrip(8, LocalDateTime.now().minusMinutes(1));
         when(bookingRepository.findByIdForUpdate(BOOKING_ID)).thenReturn(Optional.of(confirmed));
         when(tripRepository.findByIdForUpdate(TRIP_ID)).thenReturn(Optional.of(trip));
+        when(cancellationPolicy.refundFor(any(BigDecimal.class), any(LocalDateTime.class),
+                any(LocalDateTime.class))).thenThrow(new IllegalStateException(
+                        "A booking cannot be cancelled after departure"));
 
         assertThrows(BusinessException.class, () -> bookingService.cancel(USER_ID, false, BOOKING_ID));
         verify(tripRepository, never()).updateAvailableSeats(any(), anyInt());

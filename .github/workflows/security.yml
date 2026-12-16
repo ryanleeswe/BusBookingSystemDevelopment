@@ -100,6 +100,7 @@ jobs:
           SMTP_USERNAME: ci-placeholder
           SMTP_PASSWORD: ci-placeholder
           SMTP_FROM: staging@example.invalid
+          CORS_ALLOWED_ORIGINS: https://client.example
         run: |
           mkdir -p "$TLS_CERT_DIR"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
@@ -108,6 +109,7 @@ jobs:
           export JWT_SECRET="$(openssl rand -base64 32)"
           export EMAIL_OTP_SECRET="$(openssl rand -base64 32)"
           docker compose -f compose.staging.yaml up -d --no-build --scale backend=2
+          docker compose -f compose.staging.yaml exec -T gateway nginx -t
           image_id="$(docker image inspect --format '{{.Id}}' "$BUSBOOKING_BACKEND_IMAGE")"
           mapfile -t backends < <(docker compose -f compose.staging.yaml ps -q backend)
           test "${#backends[@]}" -eq 2
@@ -124,7 +126,30 @@ jobs:
             test "$ready" = true
           done
           curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 \
-            --max-time 5 --cacert "$TLS_CERT_DIR/fullchain.pem" https://localhost:8443/api/trips
+            --max-time 5 --cacert "$TLS_CERT_DIR/fullchain.pem" \
+            --dump-header "$RUNNER_TEMP/gateway-headers.txt" --output /dev/null \
+            https://localhost:8443/api/trips
+          grep -iEq '^X-Request-ID: [[:xdigit:]]{32}[[:space:]]*$' "$RUNNER_TEMP/gateway-headers.txt"
+          grep -iEq '^X-Content-Type-Options: nosniff[[:space:]]*$' "$RUNNER_TEMP/gateway-headers.txt"
+          grep -iEq '^X-Frame-Options: DENY[[:space:]]*$' "$RUNNER_TEMP/gateway-headers.txt"
+          grep -iEq '^Referrer-Policy: no-referrer[[:space:]]*$' "$RUNNER_TEMP/gateway-headers.txt"
+          grep -iEq '^Strict-Transport-Security: max-age=31536000[[:space:]]*$' "$RUNNER_TEMP/gateway-headers.txt"
+          test "$(grep -ic '^X-Request-ID:' "$RUNNER_TEMP/gateway-headers.txt")" = 1
+          test "$(grep -ic '^X-Content-Type-Options:' "$RUNNER_TEMP/gateway-headers.txt")" = 1
+          test "$(grep -ic '^X-Frame-Options:' "$RUNNER_TEMP/gateway-headers.txt")" = 1
+          test "$(grep -ic '^Referrer-Policy:' "$RUNNER_TEMP/gateway-headers.txt")" = 1
+          test "$(grep -ic '^Strict-Transport-Security:' "$RUNNER_TEMP/gateway-headers.txt")" = 1
+          curl --fail --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
+            --dump-header "$RUNNER_TEMP/cors-allowed-headers.txt" --output /dev/null \
+            --header 'Origin: https://client.example' https://localhost:8443/api/trips
+          grep -iEq '^Access-Control-Allow-Origin: https://client\.example[[:space:]]*$' \
+            "$RUNNER_TEMP/cors-allowed-headers.txt"
+          cors_denied_status="$(curl --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
+            --dump-header "$RUNNER_TEMP/cors-denied-headers.txt" --output /dev/null \
+            --write-out '%{http_code}' --header 'Origin: https://attacker.example' \
+            https://localhost:8443/api/trips)"
+          test "$cors_denied_status" = 403
+          ! grep -iq '^Access-Control-Allow-Origin:' "$RUNNER_TEMP/cors-denied-headers.txt"
           test "$(curl --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
             --output /dev/null --write-out '%{http_code}' https://localhost:8443/v3/api-docs)" = 404
           test "$(head -c 65537 /dev/zero | curl --silent --show-error --cacert "$TLS_CERT_DIR/fullchain.pem" \
@@ -140,10 +165,29 @@ jobs:
             else
               test "$status" = 429
               grep -iEq '^Retry-After: [1-9][0-9]*[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+              grep -iEq '^X-Request-ID: [[:xdigit:]]{32}[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+              grep -iEq '^X-Content-Type-Options: nosniff[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+              grep -iEq '^X-Frame-Options: DENY[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+              grep -iEq '^Referrer-Policy: no-referrer[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
+              grep -iEq '^Strict-Transport-Security: max-age=31536000[[:space:]]*$' "$RUNNER_TEMP/login-headers.txt"
             fi
           done
           count="$(docker compose -f compose.staging.yaml exec -T postgres psql -X -qAt \
             -U busbooking -d busbooking_staging -c \
             "SELECT COALESCE(SUM(request_count), 0) FROM auth_rate_limit_windows WHERE endpoint = '/api/auth/login'")"
           test "$count" = 10
+          seq 1 120 | xargs -P 120 -I{} sh -c '
+            curl --silent --show-error --max-time 10 --cacert "$TLS_CERT_DIR/fullchain.pem" \
+              --output /dev/null --dump-header "$RUNNER_TEMP/edge-quota-{}.txt" \
+              --write-out "%{http_code}\n" https://localhost:8443/api/trips
+          ' > "$RUNNER_TEMP/edge-quota-status.txt"
+          grep -qx 429 "$RUNNER_TEMP/edge-quota-status.txt"
+          edge_quota_headers="$(grep -il '^Retry-After:' "$RUNNER_TEMP"/edge-quota-*.txt | head -n 1)"
+          test -n "$edge_quota_headers"
+          grep -iEq '^Retry-After: [1-9][0-9]*[[:space:]]*$' "$edge_quota_headers"
+          grep -iEq '^X-Request-ID: [[:xdigit:]]{32}[[:space:]]*$' "$edge_quota_headers"
+          grep -iEq '^X-Content-Type-Options: nosniff[[:space:]]*$' "$edge_quota_headers"
+          grep -iEq '^X-Frame-Options: DENY[[:space:]]*$' "$edge_quota_headers"
+          grep -iEq '^Referrer-Policy: no-referrer[[:space:]]*$' "$edge_quota_headers"
+          grep -iEq '^Strict-Transport-Security: max-age=31536000[[:space:]]*$' "$edge_quota_headers"
           echo "Both replicas use the scanned image and the shared login quota reached 10."

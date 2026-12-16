@@ -4,6 +4,7 @@ import com.example.busbooking.business.port.notification.BookingConfirmationOutb
 
 import com.example.busbooking.business.port.repository.*;
 import com.example.busbooking.business.service.BookingService;
+import com.example.busbooking.business.service.StandardBookingCancellationPolicy;
 import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.domain.model.Booking;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,7 @@ import static org.mockito.Mockito.*;
 class AdminBookingServiceTest {
     BookingRepository repository = mock(BookingRepository.class);
     BookingService service = new BookingService(repository, mock(TripRepository.class),
-            mock(BookingConfirmationOutbox.class));
+            mock(BookingConfirmationOutbox.class), new StandardBookingCancellationPolicy());
 
     @Test void filtersAreDelegatedAndResultsAreNotRestrictedToCurrentUser() {
         Booking booking = mock(Booking.class);

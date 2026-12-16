@@ -59,6 +59,7 @@ Các service hiện diện trong `business/service` gồm `AuthService`, `EmailV
 - **Business service** thực hiện luồng use case, phối hợp các port và áp dụng điều kiện nghiệp vụ.
 - **Domain model / enum** biểu diễn `User`, `Operator`, `Vehicle`, `Route`, `Trip`, `Booking` cùng các trạng thái liên quan.
 - **Domain exception** biểu diễn các tình huống nghiệp vụ, ví dụ `InsufficientSeatsException`, `TripConflictException`, `ForbiddenOperationException`, `DuplicateRouteException`.
+- **Strategy cho hủy booking:** `BookingService` nhận `BookingCancellationPolicy` qua constructor; `StandardBookingCancellationPolicy` cung cấp quy tắc hoàn tiền mặc định và có thể được thay thế bằng implementation khác.
 
 Những quy tắc như quyền sở hữu booking, số ghế khả dụng hoặc trạng thái chuyến không nên được viết lặp lại trong controller hay repository adapter.
 

@@ -29,16 +29,18 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final TripRepository tripRepository;
     private final BookingConfirmationOutbox confirmationOutbox;
-    private final BookingCancellationPolicy cancellationPolicy = new BookingCancellationPolicy();
+    private final BookingCancellationPolicy cancellationPolicy;
 
     @Value("${booking.hold.duration-minutes:15}")
     private long holdDurationMinutes = 15;
 
     public BookingService(BookingRepository bookingRepository, TripRepository tripRepository,
-                          BookingConfirmationOutbox confirmationOutbox) {
+                          BookingConfirmationOutbox confirmationOutbox,
+                          BookingCancellationPolicy cancellationPolicy) {
         this.bookingRepository = bookingRepository;
         this.tripRepository = tripRepository;
         this.confirmationOutbox = confirmationOutbox;
+        this.cancellationPolicy = cancellationPolicy;
     }
 
     @Transactional
