@@ -1,6 +1,7 @@
 package com.example.busbooking.integration;
 
 import com.example.busbooking.api.dto.booking.BookingResponse;
+import com.example.busbooking.api.dto.payment.PaymentResponse;
 import com.example.busbooking.api.dto.trip.TripResponse;
 import com.example.busbooking.business.service.BookingService;
 import com.example.busbooking.data.adapter.JdbcBookingConfirmationOutbox;
@@ -243,6 +244,83 @@ class TripBookingIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    @Order(13)
+    void simulatedPaymentSuccessCallbackIsIdempotentAndConfirmsBookingOnce() throws Exception {
+        long bookingId = bookingService.create(userId, tripId, "Paid passenger", "0901234567", 1).getId();
+        String authorization = "Bearer " + jwt.issue(userId).value();
+        mvc.perform(post("/api/bookings/{bookingId}/confirm", bookingId).header("Authorization", authorization))
+                .andExpect(status().isForbidden());
+        MvcResult started = mvc.perform(post("/api/bookings/{bookingId}/payments", bookingId)
+                        .header("Authorization", authorization).header("Idempotency-Key", "payment-start-1"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.provider").value("SIMULATED"))
+                .andExpect(jsonPath("$.status").value("PENDING")).andReturn();
+        PaymentResponse payment = json.readValue(started.getResponse().getContentAsString(), PaymentResponse.class);
+        MvcResult retried = mvc.perform(post("/api/bookings/{bookingId}/payments", bookingId)
+                        .header("Authorization", authorization).header("Idempotency-Key", "payment-start-1"))
+                .andExpect(status().isCreated()).andReturn();
+        assertThat(json.readValue(retried.getResponse().getContentAsString(), PaymentResponse.class).id())
+                .isEqualTo(payment.id());
+        mvc.perform(post("/api/bookings/{bookingId}/payments", bookingId)
+                        .header("Authorization", authorization).header("Idempotency-Key", "another-active-payment"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("PAYMENT_CONFLICT"));
+        mvc.perform(get("/api/payments/{paymentId}", payment.id())
+                        .header("Authorization", "Bearer " + jwt.issue(otherUserId).value()))
+                .andExpect(status().isForbidden());
+
+        CyclicBarrier callbackStart = new CyclicBarrier(2);
+        Callable<Integer> successCallback = () -> {
+            callbackStart.await(10, TimeUnit.SECONDS);
+            return mvc.perform(post("/api/payments/{paymentId}/simulate-callback", payment.id())
+                            .header("Authorization", authorization).contentType(APPLICATION_JSON)
+                            .content("{\"outcome\":\"SUCCESS\"}"))
+                    .andReturn().getResponse().getStatus();
+        };
+        ExecutorService callbackPool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> firstCallback = callbackPool.submit(successCallback);
+            Future<Integer> secondCallback = callbackPool.submit(successCallback);
+            assertThat(List.of(firstCallback.get(20, TimeUnit.SECONDS), secondCallback.get(20, TimeUnit.SECONDS)))
+                    .containsOnly(200);
+        } finally {
+            callbackPool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM bookings WHERE id = ?", String.class, bookingId))
+                .isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_confirmation_outbox WHERE booking_id = ?",
+                Long.class, bookingId)).isEqualTo(1L);
+
+        mvc.perform(delete("/api/bookings/{bookingId}", bookingId).header("Authorization", authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertThat(jdbc.queryForObject("SELECT status FROM payments WHERE id = ?", String.class, payment.id()))
+                .isEqualTo("REFUNDED");
+    }
+
+    @Test
+    @Order(14)
+    void failedPaymentCallbackIsIdempotentAndDoesNotConfirmBooking() throws Exception {
+        long bookingId = bookingService.create(userId, tripId, "Unpaid passenger", "0901234567", 1).getId();
+        String authorization = "Bearer " + jwt.issue(userId).value();
+        MvcResult started = mvc.perform(post("/api/bookings/{bookingId}/payments", bookingId)
+                        .header("Authorization", authorization).header("Idempotency-Key", "payment-start-fail"))
+                .andExpect(status().isCreated()).andReturn();
+        PaymentResponse payment = json.readValue(started.getResponse().getContentAsString(), PaymentResponse.class);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post("/api/payments/{paymentId}/simulate-callback", payment.id())
+                            .header("Authorization", authorization).contentType(APPLICATION_JSON)
+                            .content("{\"outcome\":\"FAILURE\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM bookings WHERE id = ?", String.class, bookingId))
+                .isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                .isEqualTo(3);
+        mvc.perform(post("/api/payments/{paymentId}/simulate-callback", payment.id())
+                        .header("Authorization", authorization).contentType(APPLICATION_JSON)
+                        .content("{\"outcome\":\"SUCCESS\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("PAYMENT_CONFLICT"));
     }
 
     @Test

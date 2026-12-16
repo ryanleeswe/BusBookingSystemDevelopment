@@ -2,6 +2,7 @@ package com.example.busbooking.business.service;
 
 import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
 import com.example.busbooking.business.port.repository.BookingRepository;
+import com.example.busbooking.business.port.repository.PaymentRepository;
 import com.example.busbooking.business.port.repository.TripRepository;
 import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.domain.enums.BookingStatus;
@@ -27,6 +28,7 @@ import java.util.regex.Pattern;
 public class BookingService {
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9._:~-]{1,128}");
     private final BookingRepository bookingRepository;
+    private final PaymentRepository paymentRepository;
     private final TripRepository tripRepository;
     private final BookingConfirmationOutbox confirmationOutbox;
     private final BookingCancellationPolicy cancellationPolicy;
@@ -34,10 +36,11 @@ public class BookingService {
     @Value("${booking.hold.duration-minutes:15}")
     private long holdDurationMinutes = 15;
 
-    public BookingService(BookingRepository bookingRepository, TripRepository tripRepository,
+    public BookingService(BookingRepository bookingRepository, PaymentRepository paymentRepository, TripRepository tripRepository,
                           BookingConfirmationOutbox confirmationOutbox,
                           BookingCancellationPolicy cancellationPolicy) {
         this.bookingRepository = bookingRepository;
+        this.paymentRepository = paymentRepository;
         this.tripRepository = tripRepository;
         this.confirmationOutbox = confirmationOutbox;
         this.cancellationPolicy = cancellationPolicy;
@@ -151,6 +154,9 @@ public class BookingService {
         }
         restoreSeats(trip, booking);
         bookingRepository.releaseSeats(bookingId);
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            paymentRepository.refundForBooking(bookingId, refund);
+        }
         return bookingRepository.save(booking.cancel(refund));
     }
 

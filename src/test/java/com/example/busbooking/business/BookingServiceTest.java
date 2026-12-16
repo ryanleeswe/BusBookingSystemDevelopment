@@ -35,6 +35,7 @@ class BookingServiceTest {
     @Mock BookingRepository bookingRepository;
     @Mock TripRepository tripRepository;
     @Mock BookingConfirmationOutbox confirmationOutbox;
+    @Mock com.example.busbooking.business.port.repository.PaymentRepository paymentRepository;
     @Mock BookingCancellationPolicy cancellationPolicy;
     @InjectMocks BookingService bookingService;
 

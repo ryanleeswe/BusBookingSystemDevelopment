@@ -6,9 +6,9 @@
 
 `GET /api/trips/{tripId}/seats` returns `capacity` and `availableSeatNumbers`. This is an informational snapshot; the booking transaction checks availability again.
 
-New bookings are `PENDING` and hold their seats for 15 minutes by default (`BOOKING_HOLD_DURATION_MINUTES`). `POST /api/bookings/{bookingId}/confirm` confirms a live hold. A scheduled job expires overdue holds and releases their seats; the interval defaults to 30 seconds (`BOOKING_HOLD_EXPIRY_SCAN_MS`).
+New bookings are `PENDING` and hold their seats for 15 minutes by default (`BOOKING_HOLD_DURATION_MINUTES`). `POST /api/bookings/{bookingId}/confirm` is an ADMIN/SUPER_ADMIN override. A USER completes a simulated payment to confirm a booking; see `simulated-payment-guide.md`. A scheduled job expires overdue holds and releases their seats; the interval defaults to 30 seconds (`BOOKING_HOLD_EXPIRY_SCAN_MS`).
 
-Cancellation is permitted before departure. Confirmed bookings receive a recorded refund amount under the default policy: 100% at least 24 hours before departure, 50% from 6 to less than 24 hours, and 0% inside 6 hours. Pending bookings release held seats with no refund. Refund amounts are currently recorded for business visibility only; no payment provider is connected.
+Cancellation is permitted before departure. Confirmed bookings receive a recorded refund amount under the default policy: 100% at least 24 hours before departure, 50% from 6 to less than 24 hours, and 0% inside 6 hours. Pending bookings release held seats with no refund. The demo stores simulated payments and refunds; no external payment provider is connected.
 
 
 ## 4.1. Quy ước chung
@@ -44,9 +44,12 @@ Các mã HTTP thường gặp: `200` (đọc/cập nhật/hủy mềm thành cô
 | 12 | POST | `/api/bookings` | Booking | USER |
 | 13 | GET | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
 | 14 | DELETE | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
-| 15 | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 15 | POST | `/api/bookings/{bookingId}/confirm` | Booking | ADMIN / SUPER_ADMIN override |
+| 15a | POST | `/api/bookings/{bookingId}/payments` | Simulated Payment | USER, owner only |
+| 15b | POST | `/api/payments/{paymentId}/simulate-callback` | Simulated Payment | USER, owner only |
+| 15c | GET | `/api/payments/{paymentId}` | Simulated Payment | USER, owner only |
 | 16 | GET | `/api/trips/{tripId}/seats` | Trip | Public (snapshot) |
-| 14a | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 14a | POST | `/api/bookings/{bookingId}/confirm` | Booking | ADMIN / SUPER_ADMIN override |
 | 15 | PUT | `/api/admin/users/{userId}/role` | Role Management | SUPER_ADMIN |
 | 16 | GET | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
 | 17 | POST | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
@@ -304,3 +307,8 @@ Swagger UI và JSON OpenAPI phụ thuộc profile/cấu hình đang bật. Bản
 - Swagger UI: `http://localhost:8085/swagger-ui/index.html`
 - OpenAPI JSON: `http://localhost:8085/v3/api-docs`
 
+
+
+## Simulated payment (demo)
+
+The simulator is enabled by default in staging and disabled in the normal application profile unless PAYMENTS_SIMULATION_ENABLED=true. It stores payment attempts and callback outcomes in PostgreSQL. Success atomically confirms the booking and writes its confirmation outbox event; failure leaves the seat hold pending. Repeated callbacks with the same outcome are idempotent; a conflicting result returns 409. Refunds follow the booking cancellation policy. The simulator does not connect to a real provider. See [simulated-payment-guide.md](simulated-payment-guide.md) for Postman steps.

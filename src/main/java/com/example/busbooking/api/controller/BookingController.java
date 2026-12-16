@@ -35,7 +35,7 @@ public class BookingController {
     }
 
     @PostMapping("/bookings/{bookingId}/confirm")
-    @io.swagger.v3.oas.annotations.Operation(summary = "Confirm a pending seat hold before it expires")
+    @io.swagger.v3.oas.annotations.Operation(summary = "Admin override: confirm a pending hold without simulated payment")
     public BookingResponse confirm(@PathVariable Long bookingId, Authentication authentication) {
         return mapper.toResponse(bookingService.confirm(userId(authentication), isAdmin(authentication), bookingId));
     }

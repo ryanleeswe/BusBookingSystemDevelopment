@@ -79,7 +79,10 @@ public class SecurityConfig {
                     access.requestMatchers(HttpMethod.PUT, "/api/users/me").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.GET, "/api/users/me/bookings").hasRole("USER");
                     access.requestMatchers(HttpMethod.POST, "/api/bookings").hasRole("USER");
-                    access.requestMatchers(HttpMethod.POST, "/api/bookings/{id}/confirm").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
+                    access.requestMatchers(HttpMethod.POST, "/api/bookings/*/payments", "/api/payments/*/simulate-callback")
+                            .hasRole("USER");
+                    access.requestMatchers(HttpMethod.GET, "/api/payments/*").hasRole("USER");
+                    access.requestMatchers(HttpMethod.POST, "/api/bookings/{id}/confirm").hasAnyRole("ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.GET, "/api/bookings/{id}").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.DELETE, "/api/bookings/{id}").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers("/api/admin/users/{userId}/role").hasRole("SUPER_ADMIN");

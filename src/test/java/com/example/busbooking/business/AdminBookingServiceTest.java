@@ -14,7 +14,7 @@ import static org.mockito.Mockito.*;
 
 class AdminBookingServiceTest {
     BookingRepository repository = mock(BookingRepository.class);
-    BookingService service = new BookingService(repository, mock(TripRepository.class),
+    BookingService service = new BookingService(repository, mock(com.example.busbooking.business.port.repository.PaymentRepository.class), mock(TripRepository.class),
             mock(BookingConfirmationOutbox.class), new StandardBookingCancellationPolicy());
 
     @Test void filtersAreDelegatedAndResultsAreNotRestrictedToCurrentUser() {

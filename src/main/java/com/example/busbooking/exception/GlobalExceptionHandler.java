@@ -30,6 +30,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "Idempotency-Key was already used for a different booking request", Map.of(), new HttpHeaders());
     }
 
+    @ExceptionHandler(PaymentConflictException.class)
+    public ResponseEntity<Object> paymentConflict(PaymentConflictException error, WebRequest request) {
+        return reply(request, 409, "PAYMENT_CONFLICT", error.getMessage(), Map.of(), new HttpHeaders());
+    }
+
     @ExceptionHandler({PessimisticLockingFailureException.class, jakarta.persistence.LockTimeoutException.class})
     public ResponseEntity<Object> lockTimeout(WebRequest request) {
         HttpHeaders headers = new HttpHeaders();
