@@ -7,7 +7,7 @@ Tài liệu ghi nhận việc rà workflow bảo mật, thêm bốn rule Semgrep
 - Bốn custom Semgrep rule tại [`.semgrep/phase4-security.yml`](../.semgrep/phase4-security.yml).
 - Staging riêng trong [`compose.staging.yaml`](../compose.staging.yaml): database dùng volume riêng; backend không publish port ra host; chỉ Nginx mở `127.0.0.1:8088` (HTTP redirect) và `127.0.0.1:8443` (HTTPS). Secrets là biến môi trường bắt buộc, không lấy từ `.env` thật trong CI.
 - [`deploy/nginx/staging.conf`](../deploy/nginx/staging.conf): TLS 1.2/1.3, HSTS, CSP và các security headers, giới hạn request body 1 MiB, rate limit, chặn `/actuator`.
-- [`.github/workflows/security.yml`](../.github/workflows/security.yml): chạy Semgrep khi push, pull request hoặc dispatch thủ công; dựng staging disposable, kiểm tra các proxy control, chạy ZAP Baseline passive, tạo summary và upload report. Workflow chưa được chạy trên GitHub vì chưa được push lên repository.
+- [`.github/workflows/security.yml`](../.github/workflows/security.yml): chạy Semgrep khi push, pull request hoặc dispatch thủ công; dựng staging disposable, kiểm tra các proxy control, chạy ZAP Baseline passive, tạo summary và upload report. Job dọn report cũ trước scan, có timeout và thu log backend/Nginx khi proxy check lỗi.
 - Chứng thư TLS tự ký và ngắn hạn được tạo cho lần kiểm thử local; private key nằm trong `deploy/nginx/certs/`, đã thêm vào `.gitignore`.
 - GitHub Actions workflow đã được kiểm tra bằng actionlint 1.7.12 trên riêng file workflow và không có lỗi.
 
@@ -46,8 +46,8 @@ Các giá trị dưới đây chỉ dùng cho dữ liệu staging local bỏ đi
 
 ```powershell
 $env:DB_PASSWORD = 'StagingOnlyTest_2026'
-$env:JWT_SECRET = 'StagingOnlyJwtSecretForTest0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-$env:EMAIL_OTP_SECRET = 'StagingOnlyOtpSecretForTest0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+$env:JWT_SECRET = 'Y2ktZGlzcG9zYWJsZS1qd3Qtc2VjcmV0LTAxMjM0NTY3ODktQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo='
+$env:EMAIL_OTP_SECRET = 'Y2ktZGlzcG9zYWJsZS1vdHAtc2VjcmV0LTAxMjM0NTY3ODktQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo='
 New-Item -ItemType Directory -Force deploy/nginx/certs, artifacts/zap | Out-Null
 $certDir = (Resolve-Path deploy/nginx/certs).Path
 docker run --rm -v "${certDir}:/certs" alpine/openssl req -x509 -nodes -days 1 -newkey rsa:2048 `
@@ -78,8 +78,10 @@ docker compose -p busbooking-staging -f compose.staging.yaml down -v --remove-or
 
 **Semgrep 1.189.0:** cấu hình hợp lệ; chạy bốn rule trên 221 file, 0 finding và 0 scanner error. Positive-control test trên hai fixture tạm phát hiện đủ 4/4 rule (mỗi rule một mẫu); fixture đã được xóa. Đây chỉ xác nhận các mẫu thử được phát hiện, không chứng minh toàn bộ mã nguồn không có lỗ hổng.
 
-**ZAP Baseline passive:** scan đầu có 66 checks PASS, 0 FAIL, 2 cảnh báo: `Non-Storable Content` và thiếu `Cross-Origin-Resource-Policy`. Thêm CORP và giữ `Cache-Control: no-store` vì API staging không nên lưu cache; scan lại có 67 checks PASS, 0 FAIL và còn 1 cảnh báo informational `Non-Storable Content` trên 3 URL (root/API/API locations). Đây là tín hiệu cache của response động đã chủ đích không cho lưu, được triage là chấp nhận được cho API; spider cũng ghi nhận 401 tại `/` và `/api` vì chỉ endpoint locations là public. Không có finding High/Medium/Low. Report JSON/HTML chứa alert để nhóm review.
+**ZAP Baseline passive:** lần quét đầu có 66 checks PASS, 0 FAIL và cảnh báo thiếu `Cross-Origin-Resource-Policy`; sau khi thêm CORP và `Cache-Control: no-store`, lần quét staging mới nhất có 67 checks PASS, 0 FAIL và 1 cảnh báo informational `Non-Storable Content` trên `GET /api/locations`. Đây là tín hiệu response API chủ đích không cache; không có finding High/Medium/Low. ZAP spider cũng ghi nhận 401 tại `/` vì chỉ endpoint locations là public. Report JSON/HTML chứa alert để nhóm review.
 
 **Proxy checks:** HTTP `308` sang HTTPS; HTTPS endpoint trả `200`; HSTS/CSP/CORP/nosniff/cache headers xuất hiện; body >1 MiB bị `413`; `/actuator/health` trả `404`; TCP host port 8085 không mở. TLS local dùng self-signed cert nên kiểm thử bỏ qua xác minh trust chain; CI cũng dùng cert tạm. Chưa xác minh cấu hình chứng thư CA thật hay TLS tại hạ tầng production.
 
-**CI:** workflow đã được thêm và qua actionlint 1.7.12, nhưng chỉ chạy thực tế sau khi push lên GitHub Actions; local run xác nhận các bước scanner và staging riêng. Kết quả workflow sẽ upload report 14 ngày.
+**CI trên GitHub:** run #9 của commit `ff42431` chạy Semgrep thành công. Job ZAP thất bại trước scan vì test secret cũ không hợp lệ Base64; backend log báo `JWT_SECRET must be valid Base64`, dẫn đến Nginx 502. ZAP bị skip; report được upload ở run đó là report local cũ đã nằm trong repository, không phải kết quả scan CI.
+
+**Đã sửa sau run #9:** thay test secrets bằng Base64 có 62 byte giải mã; kiểm tra staging bằng curl có timeout/ngắn hơn và in log backend khi lỗi; xóa report cũ trước scan và để lỗi scanner làm job thất bại; nâng các GitHub Actions khỏi Node 20. Xác nhận local với đúng test secrets: API qua Nginx `200`, redirect `308`, headers đạt, body limit `413`, Actuator `404`, backend không public; ZAP chạy lại 67 checks PASS/0 FAIL; actionlint 1.7.12 đạt. Các sửa đổi này cần được push để chạy lại GitHub Actions; chưa có CI result xác nhận sau sửa.

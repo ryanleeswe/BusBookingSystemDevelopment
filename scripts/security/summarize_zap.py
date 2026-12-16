@@ -49,7 +49,7 @@ def main() -> int:
         print(message)
         if args.github_summary:
             args.github_summary.write_text(f"## ZAP passive scan\n\n{message}\n", encoding="utf-8")
-        return 0
+        return 1
 
     report = json.loads(args.report.read_text(encoding="utf-8"))
     counts, alerts = summarize(report)

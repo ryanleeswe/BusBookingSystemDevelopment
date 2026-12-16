@@ -13,8 +13,8 @@ jobs:
     name: Semgrep custom rules
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install Semgrep
@@ -27,12 +27,13 @@ jobs:
   zap-baseline:
     name: ZAP passive baseline
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       DB_PASSWORD: ci-only-db-password
-      JWT_SECRET: ci-only-jwt-secret-for-disposable-staging-environment-0123456789
-      EMAIL_OTP_SECRET: ci-only-otp-secret-for-disposable-staging-environment-0123456789
+      JWT_SECRET: Y2ktZGlzcG9zYWJsZS1qd3Qtc2VjcmV0LTAxMjM0NTY3ODktQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
+      EMAIL_OTP_SECRET: Y2ktZGlzcG9zYWJsZS1vdHAtc2VjcmV0LTAxMjM0NTY3ODktQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Create disposable TLS certificate
         run: |
@@ -48,34 +49,38 @@ jobs:
 
       - name: Wait for Nginx and verify proxy security controls
         run: |
-          for attempt in $(seq 1 90); do
-            if docker compose -p busbooking-staging -f compose.staging.yaml exec -T nginx \
-              wget -q --no-check-certificate -O /dev/null https://127.0.0.1:8443/api/locations; then
+          for attempt in $(seq 1 30); do
+            status=$(curl -ksS --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' \
+              https://localhost:8443/api/locations 2>/dev/null || true)
+            if [ "$status" = "200" ]; then
               break
             fi
-            if [ "$attempt" -eq 90 ]; then
-              docker compose -p busbooking-staging -f compose.staging.yaml logs
+            if [ "$attempt" -eq 30 ]; then
+              docker compose -p busbooking-staging -f compose.staging.yaml ps
+              docker compose -p busbooking-staging -f compose.staging.yaml logs --no-color backend nginx
               exit 1
             fi
-            sleep 5
+            sleep 2
           done
-          test "$(curl -sk -o /dev/null -w '%{http_code}' http://localhost:8088/api/locations)" = "308"
-          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8443/actuator/health)" = "404"
-          curl -skI https://localhost:8443/api/locations | tee /tmp/security-headers.txt
+          test "$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' http://localhost:8088/api/locations)" = "308"
+          test "$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' https://localhost:8443/actuator/health)" = "404"
+          curl -skI --max-time 10 https://localhost:8443/api/locations | tee /tmp/security-headers.txt
           grep -qi '^strict-transport-security:' /tmp/security-headers.txt
           grep -qi '^x-content-type-options: nosniff' /tmp/security-headers.txt
           grep -qi '^content-security-policy:' /tmp/security-headers.txt
           grep -qi '^cross-origin-resource-policy: same-origin' /tmp/security-headers.txt
           grep -qi '^cache-control: no-store' /tmp/security-headers.txt
           python -c "from pathlib import Path; Path('/tmp/oversized-body.bin').write_bytes(b'x' * (1024 * 1024 + 1))"
-          test "$(curl -sk -o /dev/null -w '%{http_code}' -X POST --data-binary @/tmp/oversized-body.bin https://localhost:8443/api/locations)" = "413"
+          test "$(curl -sk --max-time 15 -o /dev/null -w '%{http_code}' -X POST --data-binary @/tmp/oversized-body.bin https://localhost:8443/api/locations)" = "413"
           if curl -sS --max-time 3 http://localhost:8085/actuator/health; then
             echo "Backend port must not be published on the host"
             exit 1
           fi
 
+      - name: Clear previous ZAP output
+        run: rm -f artifacts/zap/zap-report.json artifacts/zap/zap-report.html
+
       - name: Run ZAP passive baseline scan
-        continue-on-error: true
         run: |
           docker run --rm --network busbooking-staging \
             -v "$PWD/artifacts/zap:/zap/wrk/:rw" \
@@ -89,7 +94,7 @@ jobs:
 
       - name: Upload ZAP report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zap-passive-report
           path: artifacts/zap/
