@@ -106,6 +106,7 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 | [7 Kết quả kiểm thử tải](load-tests/README.md) | Kết quả baseline Locust, CSV và console |
 | [8 Hướng dẫn kiểm thử tải](load-tests/scripts/load_testing.md) | Hướng dẫn chạy Locust, tạo fixture và phân tích kết quả |
 | [9 Pha 2: Monitoring, logging và nghiệp vụ Booking](docs/07-phase2-monitoring-logging-and-business.md) | Hướng dẫn chạy/đọc monitoring, request logs, cải tiến Booking, vị trí code, cách test và so sánh Pha 1 |
+| [10 Mục 4: Semgrep và ZAP passive scan](docs/08-phase4-semgrep-zap.md) | Bốn rule bảo mật riêng, cách chạy, tình trạng workflow/CI và ghi nhận giới hạn ZAP |
 
 > **Lưu ý:** Không commit `.env`, mật khẩu, JWT/OTP secret hay dữ liệu cá nhân thật. Khi thay đổi database, tạo migration Flyway mới thay vì sửa migration đã áp dụng.
 

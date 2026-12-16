@@ -179,7 +179,7 @@ Không dùng lại key demo cho dữ liệu cần giữ. Gửi đồng thời c�
 
 ### Chạy test
 
-Integration test cần PostgreSQL test riêng; không trỏ vào DB dev `5435`. Trong môi trường hiện đã chạy kiểm thử, DB test đang ở `localhost:5436` (container `busbooking-test-db`). Nếu máy khác chưa có DB này, xem `src/main/resources/application-test.properties` và hướng dẫn [`06-running-guide.md`](06-running-guide.md) để chuẩn bị `TEST_DB_URL`, username/password phù hợp. Với cổng mặc định test được cấu hình trong properties, xác nhận port đang lắng nghe trước khi chạy.
+Integration test cần PostgreSQL test riêng; không trỏ vào DB dev `5435`. Cấu hình mặc định trong `application-test.properties` dùng `localhost:55433`; có thể override bằng `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` nếu PostgreSQL test trên máy dùng cổng khác. Trước khi chạy, xác nhận PostgreSQL test đang hoạt động và DB test có thể được làm sạch bởi test setup.
 
 ```powershell
 # Chạy riêng monitoring integration test
@@ -188,11 +188,17 @@ Integration test cần PostgreSQL test riêng; không trỏ vào DB dev `5435`. 
 # Chạy nhóm integration test booking
 .\mvnw.cmd "-Dtest=TripBookingIntegrationTest" test
 
-# Chạy toàn bộ suite
-.\mvnw.cmd test
+# Chạy các smoke test HTTP/SMTP (yêu cầu PostgreSQL test và Mailpit trên host:1025/8025)
+.\mvnw.cmd "-Dtest=AuthLiveHttpSmokeIT,SuperAdminLiveHttpSmokeIT,SmtpMailpitSmokeIT" test
+
+# Chạy toàn bộ suite, giới hạn JVM phù hợp máy có RAM ít
+$env:MAVEN_OPTS = "-Duser.timezone=UTC -Xmx1024m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xss512k"
+.\mvnw.cmd "-DforkCount=0" "-Dspring.test.context.cache.maxSize=2" test
 ```
 
-Lần kiểm tra gần nhất đã ghi nhận toàn suite: **277 tests, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS**. Test `TripBookingIntegrationTest` gần nhất: **9/9 passed**; Actuator integration test: **1/1 passed**. Kết quả phụ thuộc source, DB và cấu hình ở thời điểm chạy; khi tổng hợp chính thức, chạy lại trên commit sẽ nộp và ghi kết quả mới. Test cấu hình `test` tắt health indicator mail để không phụ thuộc SMTP; các smoke test `*SmokeIT` không nằm trong lệnh `test` mặc định (xem phần 6.7 Running Guide).
+Lần kiểm tra gần nhất đã ghi nhận toàn suite: **277 tests, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS**. Test `TripBookingIntegrationTest` gần nhất: **9/9 passed**; Actuator integration test: **1/1 passed**. Kết quả phụ thuộc source, DB và cấu hình ở thời điểm chạy; khi tổng hợp chính thức, chạy lại trên commit sẽ nộp và ghi kết quả mới. Test cấu hình `test` tắt health indicator mail để không phụ thuộc SMTP. Các bài smoke test `*SmokeIT` được Maven Surefire bỏ qua theo quy ước tên mặc định; chạy tường minh theo mục 6.7 của Running Guide.
+
+Smoke test cần Mailpit truy cập được từ host ở cổng SMTP `1025` và API `8025`. Mailpit service mặc định trong Compose chỉ publish UI `8026`, không publish các cổng này ra host. Có thể khởi động Mailpit local riêng theo hướng dẫn phần 6.5 của [`06-running-guide.md`](06-running-guide.md), hoặc tự cấu hình/publish đúng cổng trước khi chạy smoke test.
 
 ## 8. Giới hạn và hướng mở rộng có thể nêu trong báo cáo
 

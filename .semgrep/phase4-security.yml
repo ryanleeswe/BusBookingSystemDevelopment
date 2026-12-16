@@ -1,0 +1,48 @@
+rules:
+  - id: busbooking.hardcoded-auth-secret
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Authentication secret appears to be hard-coded. Load JWT/OTP secrets from
+      environment or a secret manager; keep test-only values out of production config.
+    paths:
+      include:
+        - src/main/resources/**
+      exclude:
+        - src/main/resources/application-test.properties
+    pattern-regex: '(?im)^\s*(?:jwt\.secret|auth\.email-otp-secret)\s*=\s*(?!\$\{)[^\s#][^\r\n]*$'
+
+  - id: busbooking.weak-crypto-digest
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      MD5/SHA-1 is not suitable for password, token, OTP, or integrity security
+      decisions. Use BCrypt for passwords and HMAC-SHA-256 for OTP digests.
+    paths:
+      include:
+        - src/main/java/**/*.java
+    pattern-regex: '(?i)(?:MessageDigest|Mac)\.getInstance\s*\(\s*"(?:MD5|SHA-?1|HmacSHA1)"\s*\)'
+
+  - id: busbooking.sensitive-data-in-log
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      Review this log call: it appears to log an authentication secret or token.
+      Never log password, OTP, JWT, authorization header, or secret values.
+    paths:
+      include:
+        - src/main/java/**/*.java
+    pattern-regex: '(?i)\b(?:log|logger)\.(?:trace|debug|info|warn|error)\s*\([^;\r\n]*\b(?:password|otp|token|secret|authorization)\s*[:=][^;\r\n]*'
+
+  - id: busbooking.actuator-overexposure
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Actuator exposes all endpoints or a sensitive endpoint / health details.
+      Expose only required endpoints and do not reveal health component details.
+    paths:
+      include:
+        - src/main/resources/**
+      exclude:
+        - src/main/resources/application-test.properties
+    pattern-regex: '(?im)^\s*(?:management\.endpoints\.web\.exposure\.include\s*=\s*(?:\*|[^#\r\n]*(?:env|beans|configprops|heapdump|threaddump))|management\.endpoint\.[^=]+\.show-details\s*=\s*always)\s*(?:#.*)?$'
