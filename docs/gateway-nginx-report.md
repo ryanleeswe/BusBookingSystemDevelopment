@@ -39,13 +39,13 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 |---|---|---|
 | Compose config resolves | No missing variables or invalid Compose configuration | Passed with local-only placeholder variables (`docker compose ... config --quiet`) |
 | Local TLS certificate | SAN includes `localhost` and `127.0.0.1`; private key parses | Passed with OpenSSL 3.2.4 |
-| Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed after adding Redis to staging |
-| NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally and added to CI smoke job |
-| `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed: HTTP 200; request ID and all configured headers present exactly once |
+| Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed; rechecked 2026-12-16: all five containers Up, PostgreSQL and Redis healthy, gateway published on 8443 |
+| NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally; rechecked 2026-12-16; also added to CI smoke job |
+| `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed; rechecked 2026-12-16: HTTP 200 via `https://127.0.0.1:8443`, request ID and all configured security headers present |
 | CORS through gateway | Allowlisted origin is echoed; non-allowlisted origin is rejected | Passed: allowed 200 with ACAO; rejected 403 without ACAO |
 | Unknown public path and `/v3/api-docs` | 404 at gateway | Passed: `/v3/api-docs` returned 404 |
 | Request larger than 64 KiB | 413 | Passed: 65,537-byte request returned 413 |
-| Login burst beyond application quota | 429 with `Retry-After` and gateway security headers | Added to CI; not run locally |
+| Login burst beyond application quota | 429 with `Retry-After` and gateway security headers | Passed locally via IPv4: 10 requests returned 401, request 11 returned 429 with `Retry-After` and gateway headers; also covered in CI |
 | NGINX per-IP edge quota | 429 from NGINX's `limit_req` with security headers and `Retry-After` | Added to CI using 120 parallel read-only catalog requests; local parallel curl attempt failed TLS before sending requests due Windows Schannel credential errors |
 | Spoofed forwarding headers | Backend sees gateway-overwritten client address/protocol values | Not run |
 | Backend/database/cache host port exposure | No published host ports for backend, PostgreSQL, or Redis | Passed in rendered Compose model; gateway alone publishes host port 8443 and the data network is internal |
@@ -60,8 +60,22 @@ docker compose --env-file .env.staging.local -p busbooking-staging -f compose.st
 docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml ps
 ```
 
-Use Postman with `https://localhost:8443/api/trips`, trusting the local self-signed certificate for the test. Confirm the response has `X-Request-ID`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Strict-Transport-Security`. Local runtime checks passed for NGINX syntax, HTTPS catalog response, CORS allow/reject, docs denial, and the 413 body limit. The only check still unverified locally is NGINX per-IP saturation; the Windows parallel curl client failed TLS before sending requests. CI includes a Linux saturation check, plus the shared auth limiter and replica-image assertions.
+Use Postman with `https://localhost:8443/api/trips` (or `https://127.0.0.1:8443/api/trips`), trusting the local self-signed certificate for the test. Confirm the response has `X-Request-ID`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Strict-Transport-Security`. Runtime checks passed for NGINX syntax, HTTPS catalog response, CORS allow/reject, docs denial, the 413 body limit, and the application login quota. On 2026-12-16 the running Compose stack was rechecked: both backends and gateway were Up, PostgreSQL and Redis were healthy, `nginx -t` passed, and the IPv4 HTTPS catalog request returned 200. The only check still unverified locally is NGINX per-IP saturation; the Windows parallel curl client failed TLS before sending requests. CI includes a Linux saturation check, plus the shared auth limiter and replica-image assertions; a remote GitHub Actions run has not been observed here.
 
 ## Deployment boundary
 
 The fixed ingress subnet and gateway IP must stay aligned with `SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES`. If another load balancer is placed in front of NGINX, configure and restrict trusted real-client-IP sources before relying on per-IP quota; do not trust arbitrary client-supplied forwarding headers.
+
+## Follow-up architecture and business recommendations
+
+These are recommendations for the project backlog, not changes included in this gateway implementation. The source already has PostgreSQL-backed seat holds and idempotent booking creation (`BookingService`, `Booking`, migration V17), a hold-expiry scheduler, and a PostgreSQL outbox for confirmation email (migration V18). No payment adapter or payment state exists in the current source; booking states are `PENDING`, `CONFIRMED`, `CANCELLED`, and `EXPIRED`.
+
+| Priority | Recommendation | Why it fits this bus-ticket system | First deliverable |
+|---|---|---|---|
+| 1 | Define and implement a payment lifecycle before integrating a real payment provider | A booking hold currently exists, but payment authorization, success/failure, refund, and provider callbacks are not modeled. This is the main missing business boundary for a sellable booking flow. | Document transitions and expiry/refund policy; add a `Payment` model/table and provider port; make callbacks idempotent and reconcile provider state. Keep provider secrets outside Compose files and logs. |
+| 2 | Harden seat-hold and booking confirmation behavior under concurrent load | Seat allocation is the core invariant: two customers must never receive the same seat, expired holds must release capacity, and retries must not create duplicate bookings. Existing locks, unique seat rows, idempotency, and expiry scheduler provide a good base. | Add integration/load scenarios for same-seat races, duplicate idempotency keys, scheduler overlap across two replicas, and payment callback arriving at hold expiry. Verify database constraints are the final guard. |
+| 3 | Make the confirmation outbox observable and bounded | The outbox uses `SKIP LOCKED` and a two-minute lease, but repeated SMTP failures keep becoming eligible; there is no visible terminal/dead-letter state or operator view in the current table. | Add capped exponential retry, last-error category, terminal failure state, metrics/alerting, and a safe resend operation. Never log OTPs, tokens, or full payment credentials. |
+| 4 | Add operational health and graceful shutdown for the gateway stack | Current Compose readiness covers PostgreSQL and Redis; gateway health and backend application readiness should also be visible to operators. Two replicas are useful locally but do not provide production availability without an orchestrator and persistent external services. | Add NGINX health check and backend readiness/liveness probes; document startup, shutdown, backup/restore, and what happens when Redis is unavailable. Decide explicitly whether cache failure should fail reads or fall back to PostgreSQL. |
+| 5 | Turn gateway guarantees into repeatable CI assertions | The workflow already has staging smoke checks. The local Windows client could not run the high-parallel TLS quota probe, and GitHub Actions has not yet been observed for this run. | Run the workflow on GitHub; ensure edge-quota, auth-quota, header, CORS, request-size, and forwarded-header tests pass on Linux. Keep assertions independent of unstable client IP/IPv6 behavior. |
+
+For a student project, complete items 1 and 2 as the main business/architecture extension, then item 3 as a reliability extension. Treat production deployment, Kubernetes, a message broker, and microservices as later scale choices; the current modular Spring application with PostgreSQL is appropriate until measured load or team boundaries justify those costs.
