@@ -4,6 +4,7 @@ import com.example.busbooking.api.dto.booking.BookingResponse;
 import com.example.busbooking.api.dto.trip.TripResponse;
 import com.example.busbooking.business.service.BookingService;
 import com.example.busbooking.data.adapter.JdbcBookingConfirmationOutbox;
+import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.notification.BookingConfirmationDispatcher;
 import com.example.busbooking.notification.BookingConfirmationEmailListener;
 import com.example.busbooking.security.JwtService;
@@ -26,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 
@@ -324,6 +326,44 @@ class TripBookingIntegrationTest {
     }
 
     @Test
+    @Order(12)
+    void sameIdempotencyKeyIsIndependentForEachUser() throws Exception {
+        String key = "shared-key";
+        BookingResponse first = bookWithKey(userId, key);
+        BookingResponse second = bookWithKey(otherUserId, key);
+
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(bookWithKey(userId, key)).isEqualTo(first);
+        assertThat(bookWithKey(otherUserId, key)).isEqualTo(second);
+
+        assertSingleBookingForUser(userId, key, first.id());
+        assertSingleBookingForUser(otherUserId, key, second.id());
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @Order(13)
+    void retryAfterCancellationReturnsCancelledBookingWithoutReservingSeatsAgain() throws Exception {
+        String key = "retry-after-cancel";
+        BookingResponse original = bookWithKey(userId, key);
+        mvc.perform(delete("/api/bookings/{id}", original.id())
+                        .header("Authorization", "Bearer " + jwt.issue(userId).value()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        BookingResponse retry = bookWithKey(userId, key);
+        assertThat(retry.id()).isEqualTo(original.id());
+        assertThat(retry.bookingCode()).isEqualTo(original.bookingCode());
+        assertThat(retry.status()).isEqualTo(BookingStatus.CANCELLED);
+        assertSingleBookingForUser(userId, key, original.id());
+        assertThat(jdbc.queryForObject("SELECT status FROM bookings WHERE id = ?", String.class, original.id()))
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                .isEqualTo(4);
+    }
+
+    @Test
     @Order(6)
     void bookingSaveFailureRollsBackSeatReservation() {
         assertThatThrownBy(() -> bookingService.create(
@@ -339,16 +379,27 @@ class TripBookingIntegrationTest {
     @Test
     @Order(7)
     void rollingBackBookingAlsoRollsBackConfirmationEvent() {
+        String key = "rollback-retry";
         long bookingId = transactions.execute(status -> {
-            long id = bookingService.create(userId, tripId, "Passenger", "0901234567", 1).getId();
+            long id = bookingService.create(userId, tripId, "Passenger", "0901234567", 1, key).getId();
             assertThat(pendingConfirmation(id)).isEqualTo(1);
+            assertThat(bookingIdsForKey(userId, key)).containsExactly(id);
             status.setRollbackOnly();
             return id;
         });
 
         assertThat(pendingConfirmation(bookingId)).isZero();
+        assertThat(bookingIdsForKey(userId, key)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bookings WHERE id = ?", Long.class, bookingId))
+                .isZero();
         assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
                 .isEqualTo(4);
+
+        var retry = bookingService.create(userId, tripId, "Passenger", "0901234567", 1, key);
+        assertSingleBookingForUser(userId, key, retry.getId());
+        assertThat(pendingConfirmation(retry.getId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                .isEqualTo(3);
     }
 
     @Test
@@ -377,6 +428,30 @@ class TripBookingIntegrationTest {
         dispatcher.dispatch();
         verify(sender, times(2)).send(any(SimpleMailMessage.class));
         assertThat(pendingConfirmation(booking.getId())).isZero();
+    }
+
+    private BookingResponse bookWithKey(Long ownerId, String key) throws Exception {
+        String body = """
+                {"tripId":%d,"passengerName":"Passenger","passengerPhone":"0901234567","quantity":1}
+                """.formatted(tripId);
+        MvcResult result = mvc.perform(post("/api/bookings")
+                        .header("Authorization", "Bearer " + jwt.issue(ownerId).value())
+                        .header("Idempotency-Key", key)
+                        .contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return json.readValue(result.getResponse().getContentAsString(), BookingResponse.class);
+    }
+
+    private void assertSingleBookingForUser(Long ownerId, String key, long bookingId) {
+        assertThat(jdbc.queryForList("SELECT id FROM bookings WHERE trip_id = ? AND user_id = ?",
+                Long.class, tripId, ownerId)).containsExactly(bookingId);
+        assertThat(bookingIdsForKey(ownerId, key)).containsExactly(bookingId);
+    }
+
+    private List<Long> bookingIdsForKey(Long ownerId, String key) {
+        return jdbc.queryForList("SELECT booking_id FROM booking_idempotency_keys WHERE user_id = ? AND request_key = ?",
+                Long.class, ownerId, key);
     }
 
     private long pendingConfirmation(long bookingId) {

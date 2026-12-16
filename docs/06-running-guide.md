@@ -205,9 +205,41 @@ Chi tiết request/response, quyền và 32 endpoint: [`04-api-design.md`](04-ap
 .\mvnw.cmd -DskipTests clean package
 ```
 
-**Không trỏ integration test vào database development có dữ liệu cần giữ.** Kiểm tra `application-test.properties`, `TEST_DB_URL` và các biến liên quan trước khi chạy test. Lệnh `test` mặc định chưa bao gồm các class `*SmokeIT`; có thể chạy riêng bằng `.\mvnw.cmd "-Dtest=AuthLiveHttpSmokeIT,SuperAdminLiveHttpSmokeIT,SmtpMailpitSmokeIT" test` khi database test và Mailpit sẵn sàng. Kết quả build/test mới nhất chưa được xác minh trong lần đối chiếu tài liệu.
+**Không trỏ integration test vào database development có dữ liệu cần giữ.** Kiểm tra `application-test.properties`, `TEST_DB_URL` và các biến liên quan trước khi chạy test. Lệnh `test` mặc định chưa bao gồm các class `*SmokeIT`. Có thể chạy riêng bằng `.\mvnw.cmd "-Dtest=AuthLiveHttpSmokeIT,SuperAdminLiveHttpSmokeIT,SmtpMailpitSmokeIT" test` khi database test và Mailpit sẵn sàng.
 
 Baseline hiệu năng GET Trip / POST Booking Pha 1 trên Kaggle CPU, script Locust, dữ liệu giả lập và kết quả nằm ở [`../load-tests/`](../load-tests/). Bài benchmark Kaggle chạy Java + PostgreSQL + Locust trong notebook, **không yêu cầu Docker bên trong Kaggle**.
+
+### JUnit cho yêu cầu đặt vé gửi lại
+
+Mục tiêu là kiểm tra mỗi tài khoản chỉ bị trừ ghế một lần khi gửi lại cùng yêu cầu với cùng `Idempotency-Key`. Quy tắc trả về mã vé và trạng thái hiện tại được mô tả trong [thiết kế API](04-api-design.md).
+
+```powershell
+# Chỉ chạy unit test, dùng Mockito
+.\mvnw.cmd "-Dtest=BookingServiceTest" test
+
+# Chạy cả unit test và integration test với PostgreSQL riêng
+.\mvnw.cmd "-Dtest=BookingServiceTest,TripBookingIntegrationTest" test
+```
+
+Lệnh thứ hai dùng profile `test`. Có thể chạy PostgreSQL trực tiếp trên Windows. Mặc định, [application-test.properties](../src/main/resources/application-test.properties) kết nối đến `localhost:55433/busbooking_test`. Dùng các biến `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` để chọn máy chủ, cổng và tài khoản khác. Flyway tạo các bảng khi chạy test.
+
+Các test tìm kiếm và phát hiện trùng tên địa điểm, nhà xe cần PostgreSQL chuyển đúng chữ hoa tiếng Việt. Kiểm tra bằng `SELECT lower('BẾN') = 'bến';` trong database test. Kết quả cần là `true`. Nếu đã có role `busbooking_test`, bạn có thể tạo database mới trên PostgreSQL 16 với ICU bằng lệnh sau.
+
+```sql
+CREATE DATABASE busbooking_test OWNER busbooking_test TEMPLATE template0
+    ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'vi-VN';
+```
+
+| Phạm vi | Phương thức JUnit | Kết quả cần kiểm tra |
+|---|---|---|
+| Có sẵn | `concurrentBookingRetriesReuseBookingAndRejectChangedPayload` | Hai yêu cầu đồng thời trả cùng vé và chỉ trừ một ghế. Đổi dữ liệu với cùng khóa trả `409 IDEMPOTENCY_KEY_CONFLICT`. |
+| Có sẵn | `bookingLifecyclePersistsValuesProtectsOwnershipAndRestoresSeats` | Người dùng khác nhận `403` khi đọc vé. Chủ vé hủy thành công và được hoàn ghế một lần. |
+| Mở rộng | `rollingBackBookingAlsoRollsBackConfirmationEvent` | Sau rollback, PostgreSQL không còn vé, khóa hay sự kiện gửi thư. Số ghế được khôi phục. Dùng lại khóa tạo đúng một vé và một sự kiện mới. |
+| Mới, 3 ca | `create_whenIdempotencyKeyIsInvalid_shouldRejectBeforeReservingSeats` | Khóa rỗng, chứa khoảng trắng hoặc dài 129 ký tự bị từ chối trước khi gọi repository hay ghi sự kiện gửi thư. |
+| Mới | `sameIdempotencyKeyIsIndependentForEachUser` | Hai tài khoản dùng cùng khóa và dữ liệu nhận hai vé riêng. Mỗi tài khoản gửi lại vẫn nhận đúng vé của mình. Chuyến xe còn 2 trong 4 ghế. |
+| Mới | `retryAfterCancellationReturnsCancelledBookingWithoutReservingSeatsAgain` | Gửi lại sau khi hủy trả `201` với ID và mã vé cũ, trạng thái `CANCELLED`. PostgreSQL vẫn có đúng một vé và đủ 4 ghế trống. |
+
+Ba phương thức mới bổ sung 5 lượt kiểm thử vào [BookingServiceTest](../src/test/java/com/example/busbooking/business/BookingServiceTest.java) và [TripBookingIntegrationTest](../src/test/java/com/example/busbooking/integration/TripBookingIntegrationTest.java), nâng tổng của hai lớp từ 25 lên 30.
 
 ## 6.8. Xử lý lỗi thường gặp
 
