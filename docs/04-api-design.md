@@ -6,9 +6,9 @@
 
 `GET /api/trips/{tripId}/seats` returns `capacity` and `availableSeatNumbers`. This is an informational snapshot; the booking transaction checks availability again.
 
-New bookings are `PENDING` and hold their seats for 15 minutes by default (`BOOKING_HOLD_DURATION_MINUTES`). `POST /api/bookings/{bookingId}/confirm` confirms a live hold. A scheduled job expires overdue holds and releases their seats; the interval defaults to 30 seconds (`BOOKING_HOLD_EXPIRY_SCAN_MS`).
+New bookings are `PENDING` and hold their seats for 15 minutes by default (`BOOKING_HOLD_DURATION_MINUTES`). `POST /api/bookings/{bookingId}/confirm` is an ADMIN/SUPER_ADMIN override. A USER completes a simulated payment to confirm a booking; see `simulated-payment-guide.md`. A scheduled job expires overdue holds and releases their seats; the interval defaults to 30 seconds (`BOOKING_HOLD_EXPIRY_SCAN_MS`).
 
-Cancellation is permitted before departure. Confirmed bookings receive a recorded refund amount under the default policy: 100% at least 24 hours before departure, 50% from 6 to less than 24 hours, and 0% inside 6 hours. Pending bookings release held seats with no refund. Refund amounts are currently recorded for business visibility only; no payment provider is connected.
+Cancellation is permitted before departure. Confirmed bookings receive a recorded refund amount under the default policy: 100% at least 24 hours before departure, 50% from 6 to less than 24 hours, and 0% inside 6 hours. Pending bookings release held seats with no refund. The demo stores simulated payments and refunds; no external payment provider is connected.
 
 
 ## 4.1. Quy ước chung
@@ -44,9 +44,12 @@ Các mã HTTP thường gặp: `200` (đọc/cập nhật/hủy mềm thành cô
 | 12 | POST | `/api/bookings` | Booking | USER |
 | 13 | GET | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
 | 14 | DELETE | `/api/bookings/{bookingId}` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
-| 15 | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 15 | POST | `/api/bookings/{bookingId}/confirm` | Booking | ADMIN / SUPER_ADMIN override |
+| 15a | POST | `/api/bookings/{bookingId}/payments` | Simulated Payment | USER, owner only |
+| 15b | POST | `/api/payments/{paymentId}/simulate-callback` | Simulated Payment | USER, owner only |
+| 15c | GET | `/api/payments/{paymentId}` | Simulated Payment | USER, owner only |
 | 16 | GET | `/api/trips/{tripId}/seats` | Trip | Public (snapshot) |
-| 14a | POST | `/api/bookings/{bookingId}/confirm` | Booking | Chủ Booking / ADMIN / SUPER_ADMIN |
+| 14a | POST | `/api/bookings/{bookingId}/confirm` | Booking | ADMIN / SUPER_ADMIN override |
 | 15 | PUT | `/api/admin/users/{userId}/role` | Role Management | SUPER_ADMIN |
 | 16 | GET | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
 | 17 | POST | `/api/admin/trips` | Admin Trip | ADMIN / SUPER_ADMIN |
@@ -132,16 +135,16 @@ Content-Type: application/json
 | API | Bộ lọc / tham số | Ý nghĩa |
 |---|---|---|
 | `GET /api/locations` | `q` (tùy chọn) | Danh sách Location để lấy ID và tìm chuyến |
-| `GET /api/trips` | `originId`, `destinationId`, `departureDate` | Tìm kiếm các chuyến xe; ngày có dạng `YYYY-MM-DD` |
+| `GET /api/trips` | `originId`, `destinationId`, `departureDate`, `page`, `size` | Tìm chuyến có phân trang; ngày `YYYY-MM-DD`, page bắt đầu từ 0 |
 | `GET /api/trips/{tripId}` | `tripId` | Chi tiết một chuyến xe |
 
 Ví dụ:
 
 ```http
-GET /api/trips?originId=1&destinationId=2&departureDate=2026-11-10
+GET /api/trips?originId=1&destinationId=2&departureDate=2026-11-10&page=0&size=20
 ```
 
-Dữ liệu trả về có thể chứa điểm đi/đến, thời điểm khởi hành, giá, ghế còn lại, phương tiện, nhà xe và trạng thái; **tên trường và cấu trúc lồng nhau theo `TripResponse` thực tế trong OpenAPI**. Tài liệu cũ có các ví dụ `TripResponse` không đồng nhất giữa list/detail, nên không coi các ví dụ đó là schema chính thức.
+Dữ liệu trả về vẫn là mảng `TripResponse`. Metadata phân trang nằm trong response headers `X-Page-Number`, `X-Page-Size`, `X-Total-Elements`, `X-Total-Pages`, `X-First-Page` và `X-Last-Page`. Mặc định `page=0`, `size=20`; `size` hợp lệ từ 1 đến 100. `totalPages` bằng 0 khi không có kết quả. Thứ tự ổn định theo giờ khởi hành rồi ID chuyến.
 
 ### 4.3.4. Booking
 
@@ -171,7 +174,7 @@ Authorization: Bearer <token>
 }
 ```
 
-Tạo thành công: `201 Created`, response có trạng thái `PENDING`, `expiresAt`, danh sách số ghế và `refundAmount`. Bỏ `seatNumbers` để hệ thống xếp ghế trống. Gửi lại cùng key/cùng request trả về bản ghi ban đầu; cùng key với nội dung khác bị từ chối. Trạng thái hợp lệ: `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; `PENDING` hết hạn tự trả ghế.
+Tạo thành công: `201 Created`, response có trạng thái `PENDING`, `expiresAt`, danh sách số ghế và `refundAmount`. Bỏ `seatNumbers` để hệ thống xếp ghế trống. Gửi lại cùng key/cùng request trả về bản ghi ban đầu; cùng key với nội dung khác trả `409 IDEMPOTENCY_KEY_CONFLICT`. Trạng thái hợp lệ: `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; `PENDING` hết hạn tự trả ghế.
 
 **Tính nhất quán:** `BookingService` dùng `@Transactional`; tạo Booking khóa Trip bằng `PESSIMISTIC_WRITE`, kiểm tra ghế chưa giữ trong `trip_seats`, giảm ghế có điều kiện rồi lưu giữ chỗ. Unique `(trip_id, seat_no)` là bảo vệ cuối ở DB. Hủy/hết hạn khóa Booking rồi Trip, trả ghế và xóa giữ ghế trong cùng transaction. Hết ghế trả `409 INSUFFICIENT_SEATS`; lỗi nghiệp vụ khác theo handler hiện hành.
 
@@ -191,7 +194,7 @@ Chỉ chấp nhận `USER` hoặc `ADMIN`. Nâng từ USER lên ADMIN yêu cầu
 
 | API | Tham số / dữ liệu | Quy tắc chính |
 |---|---|---|
-| `GET /api/admin/trips` | `routeId`, `status`, `departureDate` (tùy chọn) | Xem chuyến ở các trạng thái cho quản trị |
+| `GET /api/admin/trips` | `routeId`, `status`, `departureDate`, `page`, `size` (tùy chọn) | Xem chuyến ở các trạng thái cho quản trị, có phân trang; chung quy tắc page/size và headers như `GET /api/trips` |
 | `POST /api/admin/trips` | `routeId`, `vehicleId`, `departureTime`, `arrivalTime`, `price` | Tạo `SCHEDULED`, số ghế ban đầu theo capacity xe |
 | `PUT /api/admin/trips/{tripId}` | Các trường Trip tương ứng | Chỉ cập nhật chuyến `SCHEDULED`; áp dụng kiểm tra đổi xe/sức chứa |
 | `DELETE /api/admin/trips/{tripId}` | `tripId` | Hủy mềm Trip; không xóa DB record |
@@ -304,3 +307,8 @@ Swagger UI và JSON OpenAPI phụ thuộc profile/cấu hình đang bật. Bản
 - Swagger UI: `http://localhost:8085/swagger-ui/index.html`
 - OpenAPI JSON: `http://localhost:8085/v3/api-docs`
 
+
+
+## Simulated payment (demo)
+
+The simulator is enabled by default in staging and disabled in the normal application profile unless PAYMENTS_SIMULATION_ENABLED=true. It stores payment attempts and callback outcomes in PostgreSQL. Success atomically confirms the booking and writes its confirmation outbox event; failure leaves the seat hold pending. Repeated callbacks with the same outcome are idempotent; a conflicting result returns 409. Refunds follow the booking cancellation policy. The simulator does not connect to a real provider. See [simulated-payment-guide.md](simulated-payment-guide.md) for Postman steps.

@@ -1,5 +1,22 @@
 # 6. Hướng dẫn chạy
 
+## Staging qua HTTPS
+
+`compose.staging.yaml` chạy độc lập với Compose phát triển. Cung cấp `TLS_CERT_DIR` chứa `fullchain.pem` và `privkey.pem` phù hợp với tên máy chủ. Cấu hình `STAGING_DB_PASSWORD`, hai khóa độc lập `JWT_SECRET` và `EMAIL_OTP_SECRET`, cùng `SMTP_HOST`, `SMTP_PORT` (mặc định 587), `SMTP_USERNAME`, `SMTP_PASSWORD` và `SMTP_FROM`. SMTP dùng xác thực và STARTTLS theo cấu hình mặc định. Nếu frontend khác origin, đặt `CORS_ALLOWED_ORIGINS` thành danh sách origin cụ thể.
+
+```powershell
+docker compose -p busbooking-staging -f compose.staging.yaml config --quiet
+docker compose -p busbooking-staging -f compose.staging.yaml up -d --build
+```
+
+Chỉ NGINX publish cổng HTTPS (mặc định 8443, cấu hình bằng `HTTPS_PORT`). PostgreSQL ở mạng dữ liệu nội bộ. NGINX chỉ chuyển tiếp `/api/`, giới hạn body 64 KiB và áp hạn mức khởi điểm 30 request/giây/IP với burst 60. Spring vẫn kiểm tra JWT, vai trò, quyền sở hữu và hạn mức xác thực riêng. Tomcat chỉ nhận thông tin chuyển tiếp từ IP cố định của NGINX, và NGINX ghi đè thông tin địa chỉ client. Nếu subnet `172.30.85.0/24` trùng mạng hiện có, cập nhật subnet, dải cấp IP động, IP gateway và regex Tomcat cùng nhau. Giữ IP cố định của gateway ngoài dải cấp IP động.
+
+Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ, gọi `GET /api/trips` và xác minh đăng ký/gửi OTP qua SMTP staging. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
+
+Staging bật `AUTH_RATE_LIMIT_SHARED` để các backend dùng chung hạn mức trong PostgreSQL. Có thể chạy staging với `--scale backend=2`. Các replica cần cùng dùng một database và cùng ngưỡng hạn mức. Khi bộ đếm dùng chung gặp lỗi, API xác thực trả `503 RATE_LIMIT_UNAVAILABLE`. Cấu hình ngoài staging mặc định giữ bộ đếm trong tiến trình và có thể bật chế độ chia sẻ bằng `AUTH_RATE_LIMIT_SHARED=true`.
+
+Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, quét dependency Maven và image backend bằng Trivy, rồi chạy hai replica từ đúng image đã quét. Lỗ hổng HIGH hoặc CRITICAL làm job thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Kiểm thử HTTPS xác minh API công khai, giới hạn kích thước body và phản hồi `429` kèm `Retry-After` khi vượt hạn mức đăng nhập. Luồng nhận OTP cần được kiểm tra với SMTP staging.
+
 
 ## 6.1. Các thành phần cần chạy
 
@@ -16,7 +33,7 @@
 | Docker Desktop + Docker Compose | Cách chạy ưu tiên; bật Linux containers |
 | JDK 21 | Cần khi build/chạy backend trực tiếp trên Windows |
 | Maven | **Không cần cài riêng** nếu dùng Maven Wrapper (`mvnw.cmd`) |
-| PostgreSQL | Có thể chạy bằng Docker; không cần cài trên Windows nếu Compose đã cung cấp database |
+| PostgreSQL / Redis | Có thể chạy bằng Docker; không cần cài trực tiếp trên Windows nếu Compose đã cung cấp dịch vụ |
 
 Kiểm tra nhanh:
 
@@ -42,17 +59,18 @@ docker compose version
 
    | Nhóm | Biến tiêu biểu |
    |---|---|
-   | Database | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` |
+   | Database / pool | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT_MS`, `DB_POOL_VALIDATION_TIMEOUT_MS` |
+   | Cache / lock | `REDIS_HOST`, `REDIS_PORT`, `DB_LOCK_TIMEOUT_MS` |
    | JWT | `JWT_SECRET`, `JWT_EXPIRATION_MS`, `JWT_ISSUER` |
    | OTP | `EMAIL_OTP_SECRET` |
-   | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS`; profile `dev` đọc `SMTP_HOST` (Compose dùng service `mailpit`) |
+   | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS`; profile `dev` cố định host `localhost`, dùng `SPRING_MAIL_HOST` để override host |
    | Docs / môi trường | `SPRING_PROFILES_ACTIVE`, `API_DOCS_ENABLED` |
 
    **Chú ý:** `.env.example` hiện ghi DB ở `5433/busbooking`, khác Compose (`5435/busbooking_dev_fresh`); dùng đúng URL của môi trường thực tế. Spring Boot chạy **trực tiếp bằng Maven không tự đọc `.env`**; Compose chỉ chuyển các biến đã khai báo trong `environment` vào backend, không tự chuyển mọi biến trong `.env`.
 
 ## 6.4. Cách 1: Chạy bằng Docker Compose (khuyến nghị)
 
-**Bước 1.** Kiểm tra Compose hợp lệ và xem tên service thực tế: `compose.yaml` có `postgres`, `backend`, `mailpit`; PostgreSQL publish `5435:5432`, backend `8086:8085`, Mailpit UI `8026:8025`; SMTP 1025 chỉ dùng trong Docker network.
+**Bước 1.** Kiểm tra Compose hợp lệ và xem tên service thực tế: `compose.yaml` có `postgres`, `redis`, `backend`, `mailpit`; PostgreSQL publish `5435:5432`, Redis chỉ publish trên loopback `127.0.0.1:6379`, backend `8086:8085`, Mailpit UI `8026:8025`; SMTP 1025 chỉ dùng trong Docker network.
 
 ```powershell
 docker compose config --quiet
@@ -61,7 +79,7 @@ docker compose config --services
 
 Nếu repository chưa có `compose.yaml` hoặc lệnh kiểm tra báo lỗi, **không tiếp tục với lệnh khởi chạy**; kiểm tra lại bản bàn giao và cấu hình cần thiết.
 
-**Bước 2.** Build và khởi động các service được định nghĩa trong Compose. Backend profile `dev` đọc `SMTP_HOST=mailpit` để gửi OTP tới Mailpit trong Docker network:
+**Bước 2.** Build và khởi động các service được định nghĩa trong Compose. Backend chờ PostgreSQL và Redis khỏe mạnh trước khi chạy. **Hạn chế SMTP hiện tại:** backend bật `dev`, đặt `SMTP_HOST=mailpit`, nhưng `application-dev.properties` cố định `spring.mail.host=localhost`. Cần override `SPRING_MAIL_HOST=mailpit` trong môi trường backend để dùng Mailpit qua network; chỉ thêm biến này vào `.env` chưa đủ vì Compose chưa chuyển nó vào container. Cấu hình hiện tại chưa sửa và luồng OTP qua Compose chưa được xác minh hoạt động:
 
 ```powershell
 docker compose up -d --build
@@ -91,7 +109,7 @@ docker compose down
 
 Dùng cách này khi cần debug backend bằng VS Code/IntelliJ hoặc khi Compose chỉ chạy các dịch vụ phụ trợ.
 
-**Bước 1.** Khởi động PostgreSQL (có thể dùng `docker compose up -d postgres`) và SMTP thử nghiệm trước; kiểm tra host/port đang publish:
+**Bước 1.** Khởi động PostgreSQL và Redis (có thể dùng `docker compose up -d postgres redis`) cùng SMTP thử nghiệm trước; kiểm tra host/port đang publish:
 
 ```powershell
 docker ps
@@ -129,7 +147,7 @@ $rng.Dispose()
 $env:JWT_ISSUER = "busbooking"
 $env:JWT_EXPIRATION_MS = "86400000"
 
-$env:SMTP_HOST = "127.0.0.1" # SMTP server truy cập được từ host khi chạy backend local
+$env:SPRING_MAIL_HOST = "127.0.0.1" # Override host cố định của profile dev
 $env:SMTP_PORT = "1025"
 $env:SMTP_AUTH = "false"
 $env:SMTP_STARTTLS = "false"
@@ -151,7 +169,7 @@ $env:BOOTSTRAP_SUPER_ADMIN_ENABLED = "false"
 
 ### Monitoring và request logs (Phase 2)
 
-Actuator cung cấp `GET /actuator/health` (readiness/liveness) và `GET /actuator/metrics`. Với Compose, dùng cổng host `8086`; chạy local dùng `8085`. Chỉ hai endpoint `health` và `metrics` được expose và không yêu cầu JWT trong profile `dev`/`test`; các profile khác chặn Actuator qua Spring Security. Health không tiết lộ chi tiết dependency. Nếu chủ động mở các endpoint này khi triển khai, giới hạn truy cập bằng network policy hoặc reverse proxy. Có thể đổi cổng quản trị bằng `MANAGEMENT_SERVER_PORT` nếu cần tách khỏi API.
+Actuator cung cấp `GET /actuator/health` (readiness/liveness) và `GET /actuator/metrics`. Với Compose, dùng cổng host `8086`; chạy local dùng `8085`. Health được truy cập công khai nhưng không tiết lộ chi tiết dependency; metrics chỉ dành cho tài khoản `ADMIN` hoặc `SUPER_ADMIN` và cần Bearer JWT. Khi deployment, vẫn nên giới hạn cổng quản trị bằng network policy hoặc reverse proxy. Có thể đổi cổng quản trị bằng `MANAGEMENT_SERVER_PORT` nếu cần tách khỏi API.
 
 Các HTTP request trả `X-Request-Id` và log một dòng gồm `requestId`, method, path, status, thời gian xử lý. Client có thể gửi ID hợp lệ (tối đa 64 ký tự chữ/số, `-`, `_`, `.`) để nối log; ID khác định dạng sẽ được thay bằng UUID. Không log query string, body, headers, email, số điện thoại hoặc thông điệp exception. Micrometer tự thu `http.server.requests` và HikariCP pool gauges; histogram latency bật để quan sát phân vị. Metric `busbooking.lock.wait` có tag `resource=trip|booking` đo thời gian chờ truy vấn pessimistic lock; đây là thời gian call lấy khóa, không phải toàn bộ thời gian transaction.
 
@@ -159,12 +177,61 @@ Kiểm tra nhanh:
 
 ```powershell
 Invoke-RestMethod http://localhost:8085/actuator/health
-Invoke-RestMethod http://localhost:8085/actuator/metrics/http.server.requests
-Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active
-Invoke-RestMethod http://localhost:8085/actuator/metrics/busbooking.lock.wait
+$adminToken = Read-Host "JWT của tài khoản ADMIN/SUPER_ADMIN"
+$metricsHeaders = @{ Authorization = "Bearer $adminToken" }
+Invoke-RestMethod http://localhost:8085/actuator/metrics/http.server.requests -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/busbooking.lock.wait -Headers $metricsHeaders
 ```
 
-Metric lock chỉ xuất hiện sau khi có luồng booking/cancel tương ứng; có thể xem metric có tag bằng query `?tag=resource:trip`. Endpoint metrics phù hợp để kiểm tra thủ công/thu thập nội bộ; repo chưa cấu hình Prometheus/Grafana hoặc cảnh báo ngoài tiến trình.
+Metric lock xuất hiện sau khi có luồng tương ứng; các tag `resource` là `trip`, `booking` và `idempotency`. Metric đo thời gian gọi truy vấn lấy khóa (bao gồm round-trip DB và thời gian chờ khóa), không cô lập riêng thời gian chờ trong PostgreSQL. Hikari `active`, `pending`, `max` và `timeout` giúp phân biệt chờ connection với chờ row lock. Cache `gets` có tag cache/result để theo dõi hit/miss.
+
+```powershell
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:trip" -Headers $metricsHeaders
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:booking" -Headers $metricsHeaders
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:idempotency" -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.pending -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.max -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/cache.gets -Headers $metricsHeaders
+```
+
+### Redis cache và kiểm tra booking đồng thời
+
+Cache dùng JSON có kiểu rõ ràng, prefix phiên bản `busbooking:v1`, TTL 10 phút cho địa điểm và 15 giây cho tìm chuyến. Thay đổi địa điểm, tuyến, chuyến, xe, nhà xe hoặc booking xóa cache liên quan sau khi transaction commit. `GET /api/trips/{id}` và `/seats` không cache. Trường `availableSeats` trong kết quả tìm chuyến có thể trễ tối đa TTL; `POST /api/bookings` vẫn khóa trip và kiểm tra/cập nhật PostgreSQL nên không thể đặt dựa trên số ghế cache.
+
+Chạy backend local thì Redis của Compose ở `localhost:6379`; chạy toàn bộ bằng Compose thì backend kết nối nội bộ tới host `redis`. Khi test profile, cache dùng bộ nhớ cục bộ để test không bắt buộc phải có Redis.
+
+Để so sánh cache-off/cache-on trên cùng môi trường, fixture và tải, chạy lần lượt với `SPRING_CACHE_TYPE=none` rồi `SPRING_CACHE_TYPE=redis`. Mặc định Compose dùng Redis; biến môi trường PowerShell có thể ghi đè giá trị trong `.env`:
+
+```powershell
+$env:SPRING_CACHE_TYPE = "none"
+docker compose up -d --force-recreate backend
+# Chạy cùng bài tải, ghi lại latency và tải PostgreSQL.
+
+$env:SPRING_CACHE_TYPE = "redis"
+docker compose up -d --force-recreate backend
+# Chạy lại đúng fixture/workload; đọc cache.gets với JWT ADMIN/SUPER_ADMIN.
+```
+
+Để xác nhận hit và vô hiệu hóa, gọi cùng request hai lần; sau đó thay đổi địa điểm hoặc booking và gọi lại để kiểm tra dữ liệu mới. Redis giữ cache tạm, không phải nơi lưu dữ liệu nghiệp vụ.
+
+Đo tải booking chỉ trên database test/fixture riêng. Tạo ít nhất 8 tài khoản USER test đã xác minh và các chuyến `SCHEDULED` còn đủ ghế, rồi đặt token/ID vào biến môi trường:
+
+```powershell
+$env:BUSBOOKING_TEST_JWTS = '["<jwt-user-1>","<jwt-user-2>","<jwt-user-3>","<jwt-user-4>","<jwt-user-5>","<jwt-user-6>","<jwt-user-7>","<jwt-user-8>"]'
+$env:BUSBOOKING_BOOKING_TRIP_IDS = "[101,102,103,104,105,106,107,108]"
+locust -f load-tests/scripts/mixed_locust.py --host http://localhost:8085 --headless -u 8 -r 4 -t 60s --csv mixed --only-summary
+```
+
+Kịch bản trộn tìm chuyến, xem chi tiết, đặt rồi hủy; `409 INSUFFICIENT_SEATS` được thống kê riêng. Sau lượt tải, xem lock/Hikari/cache metrics và đối chiếu cân bằng ghế trong PostgreSQL. Để xác minh đúng tranh chấp ghế cuối, dùng database test riêng chỉ còn một ghế:
+
+```powershell
+$env:BUSBOOKING_TEST_JWTS = '["<jwt-user-1>","<jwt-user-2>","<jwt-user-3>","<jwt-user-4>","<jwt-user-5>","<jwt-user-6>","<jwt-user-7>","<jwt-user-8>"]'
+python .\load-tests\scripts\last_seat_test.py --base-url http://localhost:8085 --trip-id 42
+```
+
+Kết quả mong đợi là đúng một request `201`, các request còn lại `409 INSUFFICIENT_SEATS`, và database còn 0 ghế trống. Dùng fixture mới hoặc khôi phục database sau lượt chạy.
 
 Với backend local cổng 8085 hoặc Compose publish 8086, khi tài liệu API được bật:
 
@@ -189,7 +256,7 @@ Swagger có thể bị tắt ngoài profile `dev`/`test` nếu chưa bật `API_
 1. `POST /api/auth/register` — đăng ký một email thử nghiệm; chưa nhận JWT.
 2. Mở Mailpit hoặc hộp thư đã cấu hình để lấy OTP; gọi `POST /api/auth/verify-email`.
 3. `POST /api/auth/login` — nhận JWT, dùng Swagger **Authorize** với Bearer token.
-4. `GET /api/auth/me`, `GET /api/locations`, `GET /api/trips` — kiểm tra xác thực và dữ liệu công khai.
+4. `GET /api/auth/me`, `GET /api/locations`, `GET /api/trips?page=0&size=20` — kiểm tra xác thực và dữ liệu công khai; API chuyến trả metadata trang qua các header `X-Page-*` và `X-Total-*`.
 5. `POST /api/bookings` — tạo booking cho chuyến còn ghế; kiểm tra xem/hủy booking theo quyền.
 6. Dùng tài khoản có quyền phù hợp để thử API quản trị; `USER` không được truy cập endpoint chỉ dành cho `ADMIN`/`SUPER_ADMIN`.
 
@@ -205,7 +272,7 @@ Chi tiết request/response, quyền và 32 endpoint: [`04-api-design.md`](04-ap
 .\mvnw.cmd -DskipTests clean package
 ```
 
-**Không trỏ integration test vào database development có dữ liệu cần giữ.** Kiểm tra `application-test.properties`, `TEST_DB_URL` và các biến liên quan trước khi chạy test. Lệnh `test` mặc định chưa bao gồm các class `*SmokeIT`; có thể chạy riêng bằng `.\mvnw.cmd "-Dtest=AuthLiveHttpSmokeIT,SuperAdminLiveHttpSmokeIT,SmtpMailpitSmokeIT" test` khi database test và Mailpit sẵn sàng. Lần chạy kiểm thử đầy đủ ngày 05/12/2026 đạt 277 tests, 0 failures, 0 errors, 0 skipped. Đây là kết quả theo trạng thái source và cấu hình lúc chạy; hãy chạy lại trước khi nộp nếu có thay đổi mới. Hướng dẫn monitor/logging và luồng Booking Pha 2 nằm tại [`07-phase2-monitoring-logging-and-business.md`](07-phase2-monitoring-logging-and-business.md).
+**Không trỏ integration test vào database development có dữ liệu cần giữ.** Kiểm tra `application-test.properties`, `TEST_DB_URL` và các biến liên quan trước khi chạy test. Lệnh `test` mặc định chưa bao gồm các class `*SmokeIT`; có thể chạy riêng bằng `.\mvnw.cmd "-Dtest=AuthLiveHttpSmokeIT,SuperAdminLiveHttpSmokeIT,SmtpMailpitSmokeIT" test` khi database test và Mailpit sẵn sàng. Kết quả build/test mới nhất chưa được xác minh trong lần đối chiếu tài liệu.
 
 Baseline hiệu năng GET Trip / POST Booking Pha 1 trên Kaggle CPU, script Locust, dữ liệu giả lập và kết quả nằm ở [`../load-tests/`](../load-tests/). Bài benchmark Kaggle chạy Java + PostgreSQL + Locust trong notebook, **không yêu cầu Docker bên trong Kaggle**.
 
@@ -214,9 +281,10 @@ Baseline hiệu năng GET Trip / POST Booking Pha 1 trên Kaggle CPU, script Loc
 | Hiện tượng | Kiểm tra / xử lý |
 |---|---|
 | `Connection refused` PostgreSQL | `docker compose ps` hoặc `docker ps`; kiểm tra đúng **cổng host**, database, user, password và network |
-| Flyway checksum mismatch / missing table | Đối chiếu migration **V1–V17** với lịch sử DB; **không tự ý sửa migration cũ, tắt validation hoặc chạy `flyway repair`** để che lỗi |
+| Thanh toán giả lập | Xem [simulated payment guide](simulated-payment-guide.md); không chuyển tiền thật |
+| Flyway checksum mismatch / missing table | Đối chiếu migration **V1–V22** với lịch sử DB; **không tự ý sửa migration cũ, tắt validation hoặc chạy `flyway repair`** để che lỗi |
 | Backend không lên vì JWT/OTP secret | Kiểm tra hai secret Base64 khác nhau, tối thiểu 32 byte sau giải mã |
-| Không nhận OTP | Kiểm tra SMTP và Mailpit; Compose backend dùng `SMTP_HOST=mailpit`, còn backend local cần `SMTP_HOST=127.0.0.1` và SMTP publish ra host |
+| Không nhận OTP | Kiểm tra SMTP và Mailpit; profile `dev` cố định host `localhost`, cần `SPRING_MAIL_HOST` để override. Compose chưa chuyển biến này; backend local cần SMTP publish ra host |
 | Swagger trả 404 | Kiểm tra profile `dev`, `API_DOCS_ENABLED` và cổng publish backend |
 | HTTP `401` / `403` | Kiểm tra JWT, trạng thái xác minh email, role và ownership; đây có thể là phản hồi phân quyền đúng |
 | HTTP `429` khi thử auth | Rate limit đăng ký/đăng nhập/OTP; chờ hết cửa sổ giới hạn thay vì gọi liên tục |

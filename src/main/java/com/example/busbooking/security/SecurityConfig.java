@@ -7,13 +7,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.NullSecurityContextRepository;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.web.cors.*;
 import org.springframework.web.filter.CorsFilter;
 import java.time.Clock;
@@ -23,16 +22,16 @@ import java.util.*;
 @EnableConfigurationProperties(AuthRateLimitProperties.class)
 public class SecurityConfig {
     @Bean
-    public AuthRequestRateLimiter authRequestRateLimiter(AuthRateLimitProperties properties, Clock clock) {
-        return new AuthRequestRateLimiter(properties, clock);
+    public AuthRateLimiter authRequestRateLimiter(AuthRateLimitProperties properties, Clock clock, JdbcTemplate jdbc,
+            @Value("${auth.rate-limit.shared:false}") boolean shared) {
+        return shared ? new PostgresAuthRateLimiter(properties, jdbc) : new AuthRequestRateLimiter(properties, clock);
     }
 
     @Bean
     public SecurityFilterChain apiSecurity(HttpSecurity http, JwtService jwt, CurrentUserLoader users,
-            ApiErrorWriter errors, AuthRequestRateLimiter limiter,
+            ApiErrorWriter errors, AuthRateLimiter limiter,
             @Value("${springdoc.api-docs.enabled:false}") boolean docsEnabled,
-            @Value("${auth.cors.allowed-origins:}") List<String> allowedOrigins,
-            Environment environment) throws Exception {
+            @Value("${auth.cors.allowed-origins:}") List<String> allowedOrigins) throws Exception {
         var entryPoint = new JsonAuthenticationEntryPoint(errors);
         var deniedHandler = new JsonAccessDeniedHandler(errors);
         var jwtFilter = new JwtAuthenticationFilter(jwt, users, entryPoint);
@@ -46,8 +45,9 @@ public class SecurityConfig {
         }
         cors.setAllowedOrigins(origins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-        cors.setExposedHeaders(List.of("Retry-After"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+        cors.setExposedHeaders(List.of("Retry-After", "X-Page-Number", "X-Page-Size", "X-Total-Elements",
+                "X-Total-Pages", "X-First-Page", "X-Last-Page"));
         cors.setAllowCredentials(false);
         cors.setMaxAge(600L);
         corsSource.registerCorsConfiguration("/api/**", cors);
@@ -66,10 +66,9 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .authorizeHttpRequests(access -> {
                     access.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
-                    if (environment.acceptsProfiles(Profiles.of("dev", "test"))) {
-                        access.requestMatchers("/actuator/health", "/actuator/health/**",
-                                "/actuator/metrics", "/actuator/metrics/**").permitAll();
-                    }
+                    access.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll();
+                    access.requestMatchers(HttpMethod.GET, "/actuator/metrics", "/actuator/metrics/**")
+                            .hasAnyRole("ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login",
                             "/api/auth/verify-email", "/api/auth/resend-verification").permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/auth/me").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
@@ -80,7 +79,10 @@ public class SecurityConfig {
                     access.requestMatchers(HttpMethod.PUT, "/api/users/me").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.GET, "/api/users/me/bookings").hasRole("USER");
                     access.requestMatchers(HttpMethod.POST, "/api/bookings").hasRole("USER");
-                    access.requestMatchers(HttpMethod.POST, "/api/bookings/{id}/confirm").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
+                    access.requestMatchers(HttpMethod.POST, "/api/bookings/*/payments", "/api/payments/*/simulate-callback")
+                            .hasRole("USER");
+                    access.requestMatchers(HttpMethod.GET, "/api/payments/*").hasRole("USER");
+                    access.requestMatchers(HttpMethod.POST, "/api/bookings/{id}/confirm").hasAnyRole("ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.GET, "/api/bookings/{id}").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.DELETE, "/api/bookings/{id}").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");
                     access.requestMatchers("/api/admin/users/{userId}/role").hasRole("SUPER_ADMIN");

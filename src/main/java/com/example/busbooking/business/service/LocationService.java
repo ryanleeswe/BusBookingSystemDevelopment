@@ -2,10 +2,14 @@ package com.example.busbooking.business.service;
 
 import com.example.busbooking.business.command.SaveLocationCommand;
 import com.example.busbooking.business.port.repository.LocationRepository;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.domain.exception.BusinessException;
 import com.example.busbooking.domain.exception.DuplicateLocationException;
 import com.example.busbooking.domain.exception.ResourceNotFoundException;
 import com.example.busbooking.domain.model.Location;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
@@ -19,12 +23,17 @@ public class LocationService {
     }
 
     @Transactional(readOnly = true)
+    @Cacheable(cacheNames = CacheNames.LOCATION_SEARCH, key = "#p0 == null ? '' : #p0")
     public List<Location> search(String query) {
         String normalizedQuery = normalizeQuery(query);
         return locations.search(normalizedQuery);
     }
 
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheNames.LOCATION_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
+    })
     public Location create(SaveLocationCommand command) {
         Location location = normalize(command, null);
         requireUnique(location, null);
@@ -32,6 +41,10 @@ public class LocationService {
     }
 
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheNames.LOCATION_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
+    })
     public Location update(Long locationId, SaveLocationCommand command) {
         if (locationId == null || locationId <= 0) {
             throw new ResourceNotFoundException("Location not found with id: " + locationId);

@@ -1,71 +1,102 @@
 services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_DB: busbooking_staging
-      POSTGRES_USER: busbooking_staging
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD_required}
-    volumes:
-      - staging_postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U busbooking_staging -d busbooking_staging"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    networks: [staging]
-
-  mailpit:
-    image: axllent/mailpit:latest
-    networks: [staging]
-
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    environment:
-      SPRING_PROFILES_ACTIVE: staging
-      DB_URL: jdbc:postgresql://postgres:5432/busbooking_staging
-      DB_USERNAME: busbooking_staging
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD_required}
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET_required}
-      EMAIL_OTP_SECRET: ${EMAIL_OTP_SECRET:?EMAIL_OTP_SECRET_required}
-      SMTP_HOST: mailpit
-      SMTP_PORT: 1025
-      SMTP_AUTH: "false"
-      SMTP_STARTTLS: "false"
-      SMTP_FROM: no-reply@busbooking.local
-      BOOTSTRAP_SUPER_ADMIN_ENABLED: "false"
-      API_DOCS_ENABLED: "false"
-      JAVA_TOOL_OPTIONS: "-Duser.timezone=Asia/Ho_Chi_Minh"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      mailpit:
-        condition: service_started
-    expose:
-      - "8085"
-    networks: [staging]
-
-  nginx:
+  gateway:
     image: nginx:stable-alpine
     depends_on:
       - backend
     ports:
-      - "127.0.0.1:8088:8080"
-      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:${HTTP_PORT:-8088}:8080"
+      - "127.0.0.1:${HTTPS_PORT:-8443}:443"
     volumes:
       - ./deploy/nginx/staging.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./deploy/nginx/certs:/etc/nginx/certs:ro
+      - "${TLS_CERT_DIR:-./deploy/nginx/certs}:/etc/nginx/tls:ro"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1:8443/api/locations || exit 1"]
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1/api/locations || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 30
-    networks: [staging]
+    networks:
+      ingress:
+        ipv4_address: 172.30.85.2
+
+  backend:
+    image: ${BUSBOOKING_BACKEND_IMAGE:-busbooking:staging}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "10001:10001"
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+      AUTH_RATE_LIMIT_SHARED: "true"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES: '172\.30\.85\.2'
+      SERVER_TOMCAT_REMOTEIP_REMOTE_IP_HEADER: X-Forwarded-For
+      SERVER_TOMCAT_REMOTEIP_PROTOCOL_HEADER: X-Forwarded-Proto
+      DB_URL: jdbc:postgresql://postgres:5432/busbooking_staging
+      DB_USERNAME: busbooking
+      DB_PASSWORD: ${STAGING_DB_PASSWORD:?STAGING_DB_PASSWORD_required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET_required}
+      EMAIL_OTP_SECRET: ${EMAIL_OTP_SECRET:?EMAIL_OTP_SECRET_required}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      PAYMENTS_SIMULATION_ENABLED: ${PAYMENTS_SIMULATION_ENABLED:-true}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@busbooking.local}
+    expose:
+      - "8085"
+    networks:
+      - ingress
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - data
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: busbooking_staging
+      POSTGRES_USER: busbooking
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?STAGING_DB_PASSWORD_required}
+    volumes:
+      - staging_database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "busbooking", "-d", "busbooking_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    networks:
+      - data
 
 networks:
-  staging:
-    name: busbooking-staging
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.85.0/24
+          ip_range: 172.30.85.128/25
+  data:
+    internal: true
 
 volumes:
-  staging_postgres_data:
+  staging_database:

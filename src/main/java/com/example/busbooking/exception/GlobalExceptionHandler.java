@@ -2,6 +2,7 @@ package com.example.busbooking.exception;
 
 import com.example.busbooking.domain.exception.*;
 import org.springframework.http.*;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.request.*;
@@ -21,6 +22,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DuplicateEmailException.class)
     public ResponseEntity<Object> duplicate(WebRequest request) {
         return reply(request, 409, "EMAIL_ALREADY_EXISTS", "Email is already registered", Map.of(), new HttpHeaders());
+    }
+
+    @ExceptionHandler(BookingIdempotencyConflictException.class)
+    public ResponseEntity<Object> bookingIdempotencyConflict(WebRequest request) {
+        return reply(request, 409, "IDEMPOTENCY_KEY_CONFLICT",
+                "Idempotency-Key was already used for a different booking request", Map.of(), new HttpHeaders());
+    }
+
+    @ExceptionHandler(PaymentConflictException.class)
+    public ResponseEntity<Object> paymentConflict(PaymentConflictException error, WebRequest request) {
+        return reply(request, 409, "PAYMENT_CONFLICT", error.getMessage(), Map.of(), new HttpHeaders());
+    }
+
+    @ExceptionHandler({PessimisticLockingFailureException.class, jakarta.persistence.LockTimeoutException.class})
+    public ResponseEntity<Object> lockTimeout(WebRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, "1");
+        return reply(request, 503, "DATABASE_LOCK_TIMEOUT",
+                "The booking resource is busy; retry the request shortly", Map.of(), headers);
     }
 
     @ExceptionHandler(DuplicateLocationException.class)

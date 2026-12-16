@@ -28,7 +28,11 @@ class JwtPropertiesTest {
 
     @Test
     void missingMalformedAndShortSecretsFailWithoutDisclosingTheirValues() {
-        runner.run(context -> assertThat(context).hasFailed());
+        runner.withPropertyValues("jwt.secret=").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("JWT_SECRET")
+                    .hasStackTraceContaining("IllegalStateException");
+        });
         for (String invalid : new String[] {"not-a-secret-base64-value!", "dG9vLXNob3J0"}) {
             runner.withPropertyValues("jwt.secret=" + invalid).run(context -> {
                 assertThat(context).hasFailed();

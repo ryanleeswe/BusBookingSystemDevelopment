@@ -20,6 +20,9 @@ public class JwtProperties {
 
     public SecretKey validatedSigningKey() {
         // Validate outside property binding so a rejected secret is never rendered in a binding error.
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET must be configured");
+        }
         byte[] decoded;
         try { decoded = Base64.getDecoder().decode(secret); }
         catch (IllegalArgumentException | NullPointerException invalid) {

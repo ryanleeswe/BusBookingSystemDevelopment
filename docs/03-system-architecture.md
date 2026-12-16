@@ -40,7 +40,7 @@ flowchart TB
 | Security | `security`, `security/ratelimit` | Xác thực JWT, mã hóa mật khẩu, HMAC OTP, giới hạn tần suất và xử lý lỗi truy cập |
 | Notification | `notification` | Adapter gửi email xác minh qua SMTP |
 | Cross-cutting | `config`, `exception` | Cấu hình ứng dụng, OpenAPI, biểu diễn lỗi HTTP và xử lý exception tập trung |
-| Persistence schema | `src/main/resources/db/migration` | Các migration Flyway cho PostgreSQL (V1–V17 trong cây source được cung cấp) |
+| Persistence schema | `src/main/resources/db/migration` | Các migration Flyway cho PostgreSQL (V1–V21 trong cây source) |
 
 ### API layer
 
@@ -59,6 +59,7 @@ Các service hiện diện trong `business/service` gồm `AuthService`, `EmailV
 - **Business service** thực hiện luồng use case, phối hợp các port và áp dụng điều kiện nghiệp vụ.
 - **Domain model / enum** biểu diễn `User`, `Operator`, `Vehicle`, `Route`, `Trip`, `Booking` cùng các trạng thái liên quan.
 - **Domain exception** biểu diễn các tình huống nghiệp vụ, ví dụ `InsufficientSeatsException`, `TripConflictException`, `ForbiddenOperationException`, `DuplicateRouteException`.
+- **Strategy cho hủy booking:** `BookingService` nhận `BookingCancellationPolicy` qua constructor; `StandardBookingCancellationPolicy` cung cấp quy tắc hoàn tiền mặc định và có thể được thay thế bằng implementation khác.
 
 Những quy tắc như quyền sở hữu booking, số ghế khả dụng hoặc trạng thái chuyến không nên được viết lặp lại trong controller hay repository adapter.
 
@@ -258,7 +259,7 @@ Việc ánh xạ lỗi sang HTTP 400/401/403/404/409 phải căn cứ vào handl
 
 ### Database
 
-Ứng dụng sử dụng **PostgreSQL**; phần `data` sử dụng **Spring Data JPA** cùng **JdbcTemplate** cho OTP/quản lý role và khóa idempotency; `email_verifications` không có JPA Entity riêng. `Flyway` lưu lịch sử thay đổi schema trong `src/main/resources/db/migration/` với các file V1–V17 theo cây source được cung cấp. V17 thêm trạng thái vòng đời booking, idempotency và ghế theo chuyến.
+Ứng dụng sử dụng **PostgreSQL**; phần `data` sử dụng **Spring Data JPA** cùng **JdbcTemplate** cho OTP/quản lý role, khóa idempotency và rate limit dùng chung; `email_verifications` không có JPA Entity riêng. `Flyway` lưu lịch sử thay đổi schema trong `src/main/resources/db/migration/` với các file V1–V21. V17 bổ sung vòng đời booking, idempotency và ghế theo chuyến; V21 bổ sung index phân trang trips.
 
 Tài liệu thiết kế bảng, khóa ngoại, constraint và index: [`02-database-design.md`](02-database-design.md).
 

@@ -18,13 +18,12 @@ class ActuatorMonitoringIntegrationTest {
     @Autowired MockMvc mvc;
 
     @Test
-    void healthAndMetricsAreReadableWithoutAuthenticationInTestProfile() throws Exception {
+    void healthIsPublicButMetricsRequireAnAdministrator() throws Exception {
         mvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
 
         mvc.perform(get("/actuator/metrics"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.names").isArray());
+                .andExpect(status().isUnauthorized());
     }
 }
