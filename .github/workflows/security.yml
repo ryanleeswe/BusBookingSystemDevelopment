@@ -57,7 +57,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Build backend image
-        run: docker build --tag "$BUSBOOKING_BACKEND_IMAGE" .
+        run: |
+          docker build --tag "$BUSBOOKING_BACKEND_IMAGE" .
+          docker save --output "$GITHUB_WORKSPACE/busbooking-backend.tar" "$BUSBOOKING_BACKEND_IMAGE"
       - name: Scan Maven project
         id: dependencies
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -74,7 +76,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ env.BUSBOOKING_BACKEND_IMAGE }}
+          input: ${{ github.workspace }}/busbooking-backend.tar
           scanners: vuln
           severity: HIGH,CRITICAL
           exit-code: '1'
