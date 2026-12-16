@@ -1,0 +1,110 @@
+{
+  "levels": [
+    20,
+    40,
+    60
+  ],
+  "duration_seconds": 60,
+  "warmup_seconds": 20,
+  "spawn_rate": 10,
+  "wait_time_seconds": [
+    0.3,
+    0.7
+  ],
+  "task_weights": {
+    "search by route and date": 12,
+    "list trips": 3,
+    "view trip details": 8,
+    "create booking": 4,
+    "view booking history": 2,
+    "cancel a previous booking": 1
+  },
+  "trip_count": 72,
+  "search_groups": [
+    {
+      "originId": 1,
+      "destinationId": 2,
+      "departureDate": "2026-12-06"
+    },
+    {
+      "originId": 1,
+      "destinationId": 2,
+      "departureDate": "2026-12-07"
+    },
+    {
+      "originId": 1,
+      "destinationId": 2,
+      "departureDate": "2026-12-08"
+    },
+    {
+      "originId": 1,
+      "destinationId": 2,
+      "departureDate": "2026-12-09"
+    },
+    {
+      "originId": 1,
+      "destinationId": 3,
+      "departureDate": "2026-12-06"
+    },
+    {
+      "originId": 1,
+      "destinationId": 3,
+      "departureDate": "2026-12-07"
+    },
+    {
+      "originId": 1,
+      "destinationId": 3,
+      "departureDate": "2026-12-08"
+    },
+    {
+      "originId": 1,
+      "destinationId": 3,
+      "departureDate": "2026-12-09"
+    },
+    {
+      "originId": 1,
+      "destinationId": 4,
+      "departureDate": "2026-12-06"
+    },
+    {
+      "originId": 1,
+      "destinationId": 4,
+      "departureDate": "2026-12-07"
+    },
+    {
+      "originId": 1,
+      "destinationId": 4,
+      "departureDate": "2026-12-08"
+    },
+    {
+      "originId": 1,
+      "destinationId": 4,
+      "departureDate": "2026-12-09"
+    }
+  ],
+  "seats_per_trip": 36,
+  "total_fixture_accounts": 60,
+  "seed": 1205,
+  "host": "http://127.0.0.1:18085",
+  "windows": [
+    {
+      "users": 20,
+      "started_at_utc": "2026-12-05T15:44:10.951443+00:00",
+      "uncaught_user_errors": {}
+    },
+    {
+      "users": 40,
+      "started_at_utc": "2026-12-05T15:45:34.391202+00:00",
+      "uncaught_user_errors": {}
+    },
+    {
+      "users": 60,
+      "started_at_utc": "2026-12-05T15:47:00.055036+00:00",
+      "uncaught_user_errors": {}
+    }
+  ],
+  "locust_version": "2.47.0",
+  "psutil_version": "7.2.2",
+  "postgres_server_version": 160016,
+  "python_version": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]"
+}

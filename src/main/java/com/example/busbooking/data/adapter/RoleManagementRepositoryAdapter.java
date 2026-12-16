@@ -33,6 +33,10 @@ public class RoleManagementRepositoryAdapter implements RoleManagementRepository
             var roleIds = jdbc.queryForList("SELECT id FROM roles WHERE name = ?", Long.class, role.name());
             if (roleIds.isEmpty()) { throw new IllegalStateException("Required managed role is missing"); }
             jdbc.update("UPDATE users SET role_id = ? WHERE id = ?", roleIds.getFirst(), targetId);
+            jdbc.update("""
+                    INSERT INTO role_change_audit (actor_user_id, target_user_id, previous_role, new_role)
+                    VALUES (?, ?, ?, ?)
+                    """, actorId, targetId, target.role().name(), role.name());
         }
         return users.findById(targetId).orElseThrow(ResourceNotFoundException::new);
     }

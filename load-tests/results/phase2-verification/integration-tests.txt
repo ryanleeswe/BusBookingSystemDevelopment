@@ -1,0 +1,4 @@
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 32.81 s -- in com.example.busbooking.api.AuthRateLimitHttpTest
+Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 16.49 s -- in com.example.busbooking.api.ProfileAndRolesIntegrationTest
+Tests run: 24, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 19.18 s -- in com.example.busbooking.integration.AdminManagementIntegrationTest
+Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.288 s -- in com.example.busbooking.integration.TripBookingIntegrationTest

@@ -1,6 +1,7 @@
 package com.example.busbooking.business.service;
 
 import com.example.busbooking.business.command.SaveVehicleCommand;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.business.port.repository.OperatorRepository;
 import com.example.busbooking.business.port.repository.VehicleRepository;
 import com.example.busbooking.domain.enums.OperatorStatus;
@@ -9,6 +10,7 @@ import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.Operator;
 import com.example.busbooking.domain.model.OperatorSummary;
 import com.example.busbooking.domain.model.Vehicle;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
@@ -33,6 +35,7 @@ public class VehicleService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Vehicle create(SaveVehicleCommand command) {
         Vehicle vehicle = validated(command, null, VehicleStatus.ACTIVE, null, true);
         requireUnique(vehicle, null);
@@ -40,6 +43,7 @@ public class VehicleService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Vehicle update(Long vehicleId, SaveVehicleCommand command) {
         if (vehicleId == null || vehicleId <= 0) {
             throw new ResourceNotFoundException("Vehicle not found with id: " + vehicleId);

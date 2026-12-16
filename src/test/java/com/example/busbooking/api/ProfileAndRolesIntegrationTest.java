@@ -53,7 +53,13 @@ class ProfileAndRolesIntegrationTest {
                 .when(sender).send(anyString(), anyString(), any());
     }
     @AfterEach
-    void cleanup() { jdbc.update("DELETE FROM users WHERE email LIKE 'phase4.%@example.com'"); }
+    void cleanup() {
+        jdbc.update("""
+                DELETE FROM role_change_audit
+                WHERE target_user_id IN (SELECT id FROM users WHERE email LIKE 'phase4.%@example.com')
+                """);
+        jdbc.update("DELETE FROM users WHERE email LIKE 'phase4.%@example.com'");
+    }
 
     @Test
     void readsAndUpdatesOwnProfileWithExistingJwtAndMatchingAuthMe() throws Exception {
@@ -135,14 +141,22 @@ class ProfileAndRolesIntegrationTest {
     void onlySuperAdminCanPromoteAndDemoteAndOldJwtSeesTheNewRole() throws Exception {
         String root = rootToken();
         String employee = userToken(EMPLOYEE);
+        long actor = users.findSuperAdmin().orElseThrow().getId();
         long target = users.findByEmail(EMPLOYEE).orElseThrow().getId();
         changeRole(employee, target, "ADMIN").andExpect(status().isForbidden());
         admin(employee).andExpect(status().isForbidden());
         changeRole(root, target, "ADMIN").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMIN"));
+        changeRole(root, target, "ADMIN").andExpect(status().isOk());
         admin(employee).andExpect(status().isOk());
         changeRole(employee, target, "USER").andExpect(status().isForbidden());
         changeRole(root, target, "USER").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("USER"));
         admin(employee).andExpect(status().isForbidden());
+        var audited = jdbc.query("""
+                SELECT actor_user_id, previous_role, new_role
+                FROM role_change_audit WHERE target_user_id = ? ORDER BY id
+                """, (row, index) -> List.of(row.getLong("actor_user_id"), row.getString("previous_role"),
+                row.getString("new_role")), target);
+        assertThat(audited).containsExactly(List.of(actor, "USER", "ADMIN"), List.of(actor, "ADMIN", "USER"));
     }
 
     @Test

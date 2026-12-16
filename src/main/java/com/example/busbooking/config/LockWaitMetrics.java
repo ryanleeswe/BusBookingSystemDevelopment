@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.function.Supplier;
 
-/** Records time spent acquiring the pessimistic locks used by booking workflows. */
+/** Records database lock-acquisition call latency, including query time and any time blocked on a lock. */
 @Component
 public class LockWaitMetrics {
     private final MeterRegistry registry;
@@ -21,7 +21,7 @@ public class LockWaitMetrics {
             return operation.get();
         } finally {
             sample.stop(Timer.builder("busbooking.lock.wait")
-                    .description("Time spent waiting for a pessimistic database row lock")
+                    .description("Elapsed time to execute a database lock acquisition call")
                     .tag("resource", resource)
                     .register(registry));
         }

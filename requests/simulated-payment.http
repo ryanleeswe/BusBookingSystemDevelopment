@@ -1,0 +1,18 @@
+### Start a simulated payment (replace IDs and JWT)
+POST https://localhost:8443/api/bookings/BOOKING_ID/payments
+Authorization: Bearer USER_JWT
+Idempotency-Key: payment-attempt-1
+
+### Simulate provider success (use payment id from start response)
+POST https://localhost:8443/api/payments/PAYMENT_ID/simulate-callback
+Authorization: Bearer USER_JWT
+Content-Type: application/json
+
+{"outcome":"SUCCESS"}
+
+### Alternative: simulate a declined payment
+# {"outcome":"FAILURE"}
+
+### Read current payment/refund state
+GET https://localhost:8443/api/payments/PAYMENT_ID
+Authorization: Bearer USER_JWT

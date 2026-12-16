@@ -56,11 +56,11 @@ class BookingControllerTest {
     void confirm_callsServiceWithOwnerContext() {
         Booking booking = mock(Booking.class);
         BookingResponse response = bookingResponse();
-        when(bookingService.confirm(7L, false, 100L)).thenReturn(booking);
+        when(bookingService.confirm(7L, true, 100L)).thenReturn(booking);
         when(mapper.toResponse(booking)).thenReturn(response);
 
-        assertSame(response, bookingController.confirm(100L, authentication("7", "ROLE_USER")));
-        verify(bookingService).confirm(7L, false, 100L);
+        assertSame(response, bookingController.confirm(100L, authentication("7", "ROLE_ADMIN")));
+        verify(bookingService).confirm(7L, true, 100L);
     }
 
     @Test

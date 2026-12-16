@@ -10,6 +10,7 @@ target/
 .env.*
 !.env.example
 !.env.docker.example
+/dev-certs/
 
 ### STS ###
 .apt_generated

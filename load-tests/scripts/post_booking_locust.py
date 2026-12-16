@@ -3,6 +3,7 @@ import os
 import json
 import random
 from collections import deque
+from uuid import uuid4
 
 from locust import HttpUser, task, between
 from locust.exception import StopUser
@@ -36,7 +37,8 @@ class BookingLoadUser(HttpUser):
                 "quantity": 1
             },
             headers={
-                "Authorization": f"Bearer {TOKEN}"
+                "Authorization": f"Bearer {TOKEN}",
+                "Idempotency-Key": str(uuid4()),
             },
             name="POST /api/bookings",
             catch_response=True,

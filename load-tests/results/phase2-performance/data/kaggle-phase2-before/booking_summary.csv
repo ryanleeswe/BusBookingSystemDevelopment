@@ -1,0 +1,2 @@
+users,duration_seconds,requests,failures,error_pct,rps,avg_ms,p50_ms,p95_ms,p99_ms,java_cpu_avg_pct,java_ram_max_mb
+20,60,2754,0,0.0,46.635702,17.912554,15.0,34.0,59.0,99.060317,622.496094

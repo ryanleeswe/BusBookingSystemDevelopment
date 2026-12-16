@@ -9,6 +9,7 @@ import com.example.busbooking.data.repository.SpringDataTripSeatRepository;
 import com.example.busbooking.data.entity.TripSeatEntity;
 import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.domain.model.Booking;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -23,15 +24,21 @@ public class BookingRepositoryAdapter implements BookingRepository {
     private final LockWaitMetrics lockWaitMetrics;
     private final SpringDataTripSeatRepository seats;
     private final JdbcTemplate jdbcTemplate;
+    private final long lockTimeoutMs;
 
     public BookingRepositoryAdapter(SpringDataBookingRepository repository, BookingPersistenceMapper mapper,
                                     LockWaitMetrics lockWaitMetrics, SpringDataTripSeatRepository seats,
-                                    JdbcTemplate jdbcTemplate) {
+                                    JdbcTemplate jdbcTemplate,
+                                    @Value("${booking.lock.timeout-ms:5000}") long lockTimeoutMs) {
+        if (lockTimeoutMs <= 0) {
+            throw new IllegalArgumentException("booking.lock.timeout-ms must be positive");
+        }
         this.repository = repository;
         this.mapper = mapper;
         this.lockWaitMetrics = lockWaitMetrics;
         this.seats = seats;
         this.jdbcTemplate = jdbcTemplate;
+        this.lockTimeoutMs = lockTimeoutMs;
     }
 
     public Booking save(Booking booking) {
@@ -42,6 +49,7 @@ public class BookingRepositoryAdapter implements BookingRepository {
         }
         return saved.withSeatNumbers(booking.getSeatNumbers());
     }
+
     public long countConfirmedSeats(Long tripId) {
         return repository.countSeats(tripId, BookingStatus.CONFIRMED, BookingStatus.PENDING);
     }
@@ -53,20 +61,26 @@ public class BookingRepositoryAdapter implements BookingRepository {
         return repository.findById(id).map(mapper::toDomain).map(this::includeSeats);
     }
     public Optional<Booking> findByIdForUpdate(Long id) {
-        return lockWaitMetrics.record("booking", () -> repository.findByIdForUpdate(id).map(mapper::toDomain).map(this::includeSeats));
+        return lockWaitMetrics.record("booking", () -> repository.findByIdForUpdate(id))
+                .map(mapper::toDomain)
+                .map(this::includeSeats);
     }
     public Optional<Booking> findByUserIdAndIdempotencyKey(Long userId, String key) {
         return repository.findByUserIdAndIdempotencyKey(userId, key).map(mapper::toDomain).map(this::includeSeats);
     }
     public void lockIdempotencyKey(Long userId, String key) {
-        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+        lockWaitMetrics.record("idempotency", () -> jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            try (var timeout = connection.prepareStatement("SELECT set_config('lock_timeout', ?, true)")) {
+                timeout.setString(1, lockTimeoutMs + "ms");
+                timeout.execute();
+            }
             try (var statement = connection.prepareStatement(
                     "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
                 statement.setString(1, userId + ":" + key);
                 statement.execute();
             }
             return null;
-        });
+        }));
     }
     public List<Long> findExpiredPendingIds(LocalDateTime now, int limit) {
         return repository.findExpiredPendingIds(now, org.springframework.data.domain.PageRequest.of(0, limit));

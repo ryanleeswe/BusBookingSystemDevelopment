@@ -1,12 +1,14 @@
 package com.example.busbooking.business.service;
 
 import com.example.busbooking.business.command.SaveRouteCommand;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.business.port.repository.LocationRepository;
 import com.example.busbooking.business.port.repository.RouteRepository;
 import com.example.busbooking.domain.enums.RouteStatus;
 import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.Location;
 import com.example.busbooking.domain.model.Route;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
@@ -29,6 +31,7 @@ public class RouteService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Route create(SaveRouteCommand command) {
         Route route = validated(command, null, RouteStatus.ACTIVE);
         requireUnique(route, null);
@@ -36,6 +39,7 @@ public class RouteService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Route update(Long routeId, SaveRouteCommand command) {
         if (routeId == null || routeId <= 0) {
             throw new ResourceNotFoundException("Route not found with id: " + routeId);
