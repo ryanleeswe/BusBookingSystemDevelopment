@@ -65,6 +65,9 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .authorizeHttpRequests(access -> {
                     access.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
+                    access.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll();
+                    access.requestMatchers(HttpMethod.GET, "/actuator/metrics", "/actuator/metrics/**")
+                            .hasAnyRole("ADMIN", "SUPER_ADMIN");
                     access.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login",
                             "/api/auth/verify-email", "/api/auth/resend-verification").permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/auth/me").hasAnyRole("USER", "ADMIN", "SUPER_ADMIN");

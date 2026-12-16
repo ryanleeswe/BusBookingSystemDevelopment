@@ -64,7 +64,8 @@ src/main/java/com/example/busbooking/
 | Thành phần | Công nghệ và cách sử dụng |
 |---|---|
 | Backend | **Java 21, Spring Boot**, build/chạy bằng Maven Wrapper |
-| Database | **PostgreSQL + Spring Data JPA**; **Flyway V1–V17** quản lý phiên bản schema |
+| Database | **PostgreSQL + Spring Data JPA**; **Flyway** quản lý phiên bản schema |
+| Cache | **Redis** cache địa điểm và tìm chuyến; TTL có giới hạn, xóa cache sau commit khi dữ liệu liên quan đổi |
 | Bảo mật | **Spring Security, JWT, BCrypt**, email OTP; phân quyền theo vai trò |
 | Tích hợp | **SMTP** gửi OTP; **Mailpit** hỗ trợ kiểm tra email khi phát triển |
 | API và kiểm thử | REST/JSON, Springdoc OpenAPI/Swagger, JUnit, Mockito, Locust |
@@ -113,9 +114,9 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 Kết quả chạy kiểm tải, kiểm thử phân quyền và quét bảo mật được lưu trong [báo cáo xác minh Pha 2](load-tests/results/phase2-verification/README.md).
 
 - **PostgreSQL và tìm kiếm chuyến xe:** Truy vấn hiện trả về toàn bộ danh sách, còn một số index tăng tốc đã được hoãn ở V16; nên phân tích bằng `EXPLAIN ANALYZE` trên dữ liệu đại diện để chọn index phù hợp và bổ sung phân trang.
-- **Booking đồng thời:** Booking giữ chỗ và đặt ghế đã dùng transaction, khóa bi quan, ràng buộc unique theo chuyến/ghế và `Idempotency-Key`; khi tải lớn, tiếp tục đo thời gian chờ khóa, timeout và connection pool.
+- **Booking đồng thời:** Booking dùng transaction, khóa bi quan, cập nhật ghế có điều kiện và `Idempotency-Key`; metric `busbooking.lock.wait` ghi thời gian gọi lấy khóa cho trip, booking và idempotency. `DB_LOCK_TIMEOUT_MS` và các biến `DB_POOL_*` cho phép cấu hình timeout/pool; chỉ tăng pool sau khi đo Hikari và PostgreSQL dưới tải.
 - **Booking (đã bổ sung):** Booking có state machine `PENDING → CONFIRMED → CANCELLED` và `PENDING → EXPIRED`; ghế được giữ 15 phút mặc định, sau đó scheduler hoàn ghế. `POST /api/bookings` yêu cầu `Idempotency-Key`; có thể gửi `seatNumbers` hoặc để hệ thống tự xếp ghế. Chính sách hủy mặc định: hoàn 100% trước giờ chạy từ 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau giờ khởi hành. Đây là số tiền hoàn nghiệp vụ, chưa tích hợp cổng thanh toán. Chi tiết xem [API design](docs/04-api-design.md).
-- **Redis Cache cho API đọc:** Các lượt đọc lặp lại có thể làm tăng tải PostgreSQL; cân nhắc cache địa điểm và kết quả tìm chuyến với TTL, cơ chế vô hiệu hóa khi dữ liệu thay đổi. Số ghế khi đặt vé vẫn phải được kiểm tra và cập nhật tại database trong transaction.
-- **Monitoring và logging:** Spring Boot Actuator/Micrometer cung cấp health, HTTP latency/error và HikariCP pool metrics; `busbooking.lock.wait` đo thời gian lấy khóa bi quan cho booking/trip. Mỗi HTTP request có `X-Request-Id`, được ghi cùng method/path/status/duration; log không ghi query string, body, headers, danh tính hay thông điệp exception. Endpoint monitoring chỉ expose `health` và `metrics`; cần giới hạn truy cập bằng network/reverse proxy khi triển khai.
+- **Redis Cache cho API đọc:** `GET /api/locations` có TTL 10 phút; `GET /api/trips` có TTL 15 giây. Cache tìm chuyến bị xóa sau thay đổi booking/chuyến/tuyến/xe/nhà xe/địa điểm. Cache chỉ phục vụ hiển thị; kiểm tra ghế lúc đặt vẫn lấy dữ liệu PostgreSQL trong transaction. Redis chạy cùng Docker Compose; hướng dẫn và lệnh đo xem [Running Guide](docs/06-running-guide.md).
+- **Monitoring và logging:** Spring Boot Actuator/Micrometer cung cấp health, HTTP latency/error, cache hit/miss và HikariCP pool metrics; `busbooking.lock.wait` đo thời gian gọi lấy khóa DB (gồm query round-trip và thời gian bị chặn, không phải toàn bộ transaction). Mỗi HTTP request có `X-Request-Id`, được ghi cùng method/path/status/duration; log không ghi query string, body, headers, danh tính hay thông điệp exception. Endpoint monitoring chỉ expose `health` và `metrics`; cần giới hạn truy cập bằng network/reverse proxy khi triển khai.
 - **Mở rộng, Docker và CI/CD:** Trên nền Dockerfile/Compose hiện có, chuẩn hóa cấu hình triển khai, bổ sung health check cho backend và pipeline kiểm thử, build image, triển khai. Trước khi chạy nhiều backend instance, cần đưa bộ đếm rate limit đang lưu trong bộ nhớ sang cơ chế dùng chung.
 - **Kiểm thử tải và bảo mật:** Mở rộng baseline Locust bằng dữ liệu lớn hơn, nhiều tài khoản, tải hỗn hợp đọc/ghi và tranh chấp trên cùng chuyến, kết hợp kiểm tra tính nhất quán ghế. Bổ sung kiểm thử bảo mật tự động và quét dependency để mở rộng độ bao phủ cho JWT, OTP, phân quyền và rate limit đã có.

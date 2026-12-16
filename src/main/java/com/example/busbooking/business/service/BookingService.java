@@ -3,6 +3,7 @@ package com.example.busbooking.business.service;
 import com.example.busbooking.business.port.notification.BookingConfirmationOutbox;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.port.repository.TripRepository;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.domain.enums.BookingStatus;
 import com.example.busbooking.domain.enums.TripStatus;
 import com.example.busbooking.domain.event.BookingConfirmed;
@@ -10,6 +11,7 @@ import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.Booking;
 import com.example.busbooking.domain.model.Trip;
 import com.example.busbooking.domain.service.BookingCancellationPolicy;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,12 +42,14 @@ public class BookingService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Booking create(Long userId, Long tripId, String passengerName,
                           String passengerPhone, int quantity) {
         return create(userId, tripId, passengerName, passengerPhone, quantity, null, null);
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Booking create(Long userId, Long tripId, String passengerName,
                           String passengerPhone, int quantity, List<Integer> requestedSeats, String idempotencyKey) {
         if (quantity <= 0) throw new BusinessException("Quantity must be greater than zero");
@@ -124,6 +128,7 @@ public class BookingService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Booking cancel(Long userId, boolean admin, Long bookingId) {
         Booking booking = lockedBooking(bookingId);
         verifyAccess(userId, admin, booking);
@@ -148,6 +153,7 @@ public class BookingService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public void expire(Long bookingId, LocalDateTime now) {
         Optional<Booking> optional = bookingRepository.findByIdForUpdate(bookingId);
         if (optional.isEmpty()) return;
@@ -166,6 +172,7 @@ public class BookingService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true, condition = "#result > 0")
     public int expireOverdueHolds() {
         LocalDateTime now = LocalDateTime.now();
         List<Long> expiredIds = bookingRepository.findExpiredPendingIds(now, 100);

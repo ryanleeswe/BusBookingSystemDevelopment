@@ -229,6 +229,21 @@ class AuthHttpIntegrationTest {
     }
 
     @Test
+    void actuatorHealthIsPublicButMetricsRequireAnAdministrator() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/metrics/jvm.memory.used"))
+                .andExpect(status().isUnauthorized());
+
+        String token = verifiedToken();
+        mvc.perform(get("/actuator/metrics/jvm.memory.used").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        jdbc.update("UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'ADMIN') WHERE email = ?", EMAIL);
+        mvc.perform(get("/actuator/metrics/jvm.memory.used").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void tokenCannotBeUsedAfterAccountIsDisabledDeletedOrUnverified() throws Exception {
         String token = verifiedToken();
         jdbc.update("UPDATE users SET status = 'INACTIVE' WHERE email = ?", EMAIL);

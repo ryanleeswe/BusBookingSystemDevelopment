@@ -5,12 +5,14 @@ import com.example.busbooking.business.port.repository.RouteRepository;
 import com.example.busbooking.business.port.repository.VehicleRepository;
 import com.example.busbooking.business.port.repository.BookingRepository;
 import com.example.busbooking.business.command.SaveTripCommand;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.domain.enums.*;
 import com.example.busbooking.domain.model.Vehicle;
 import com.example.busbooking.domain.exception.BusinessException;
 import com.example.busbooking.domain.exception.TripConflictException;
 import com.example.busbooking.domain.exception.ResourceNotFoundException;
 import com.example.busbooking.domain.model.Trip;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +41,7 @@ public class TripService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Trip create(SaveTripCommand command) {
         Vehicle vehicle = validate(command);
         return tripRepository.save(new Trip(null, command.routeId(), command.vehicleId(),
@@ -47,6 +50,7 @@ public class TripService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Trip update(Long tripId, SaveTripCommand command) {
         Trip current = lockedTrip(tripId);
         requireScheduled(current);
@@ -73,6 +77,7 @@ public class TripService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Trip cancel(Long tripId) {
         Trip current = lockedTrip(tripId);
         if (current.getStatus() == TripStatus.CANCELLED) return current;

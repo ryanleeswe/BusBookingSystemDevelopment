@@ -3,6 +3,7 @@ package com.example.busbooking.api.controller;
 import com.example.busbooking.api.dto.trip.TripResponse;
 import com.example.busbooking.api.dto.trip.TripSeatsResponse;
 import com.example.busbooking.api.mapper.TripDtoMapper;
+import com.example.busbooking.api.service.TripSearchReadCache;
 import com.example.busbooking.business.service.TripService;
 import com.example.busbooking.domain.model.Trip;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -18,12 +19,15 @@ public class TripController {
 
     private final TripService tripService;
     private final TripDtoMapper tripDtoMapper;
+    private final TripSearchReadCache tripSearchReadCache;
 
     public TripController(
             TripService tripService,
-            TripDtoMapper tripDtoMapper) {
+            TripDtoMapper tripDtoMapper,
+            TripSearchReadCache tripSearchReadCache) {
         this.tripService = tripService;
         this.tripDtoMapper = tripDtoMapper;
+        this.tripSearchReadCache = tripSearchReadCache;
     }
 
     @GetMapping
@@ -34,11 +38,7 @@ public class TripController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             LocalDate departureDate) {
 
-        List<TripResponse> responses = tripService
-                .searchTrips(originId, destinationId, departureDate)
-                .stream()
-                .map(tripDtoMapper::toResponse)
-                .toList();
+        List<TripResponse> responses = tripSearchReadCache.search(originId, destinationId, departureDate);
 
         return ResponseEntity.ok(responses);
     }

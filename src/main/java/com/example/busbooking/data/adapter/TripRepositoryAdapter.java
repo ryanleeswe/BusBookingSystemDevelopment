@@ -81,8 +81,8 @@ public class TripRepositoryAdapter implements TripRepository {
 
     @Override
     public Optional<Trip> findByIdForUpdate(Long tripId) {
-        return lockWaitMetrics.record("trip", () -> springDataTripRepository.findByIdForUpdate(tripId)
-                .map(tripPersistenceMapper::toDomain));
+        return lockWaitMetrics.record("trip", () -> springDataTripRepository.findByIdForUpdate(tripId))
+                .map(tripPersistenceMapper::toDomain);
     }
 
     @Override

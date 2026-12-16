@@ -1,10 +1,12 @@
 package com.example.busbooking.business.service;
 
 import com.example.busbooking.business.command.SaveOperatorCommand;
+import com.example.busbooking.config.CacheNames;
 import com.example.busbooking.business.port.repository.OperatorRepository;
 import com.example.busbooking.domain.enums.OperatorStatus;
 import com.example.busbooking.domain.exception.*;
 import com.example.busbooking.domain.model.Operator;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
@@ -23,6 +25,7 @@ public class OperatorService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Operator create(SaveOperatorCommand command) {
         Operator operator = normalize(command, null, OperatorStatus.ACTIVE, null);
         requireUnique(operator, null);
@@ -30,6 +33,7 @@ public class OperatorService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.TRIP_SEARCH, allEntries = true)
     public Operator update(Long operatorId, SaveOperatorCommand command) {
         if (operatorId == null || operatorId <= 0) {
             throw new ResourceNotFoundException("Operator not found with id: " + operatorId);

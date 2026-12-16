@@ -33,7 +33,7 @@ Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull reque
 | Docker Desktop + Docker Compose | Cách chạy ưu tiên; bật Linux containers |
 | JDK 21 | Cần khi build/chạy backend trực tiếp trên Windows |
 | Maven | **Không cần cài riêng** nếu dùng Maven Wrapper (`mvnw.cmd`) |
-| PostgreSQL | Có thể chạy bằng Docker; không cần cài trên Windows nếu Compose đã cung cấp database |
+| PostgreSQL / Redis | Có thể chạy bằng Docker; không cần cài trực tiếp trên Windows nếu Compose đã cung cấp dịch vụ |
 
 Kiểm tra nhanh:
 
@@ -59,7 +59,8 @@ docker compose version
 
    | Nhóm | Biến tiêu biểu |
    |---|---|
-   | Database | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` |
+   | Database / pool | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `DB_POOL_MAX_SIZE`, `DB_POOL_CONNECTION_TIMEOUT_MS`, `DB_POOL_VALIDATION_TIMEOUT_MS` |
+   | Cache / lock | `REDIS_HOST`, `REDIS_PORT`, `DB_LOCK_TIMEOUT_MS` |
    | JWT | `JWT_SECRET`, `JWT_EXPIRATION_MS`, `JWT_ISSUER` |
    | OTP | `EMAIL_OTP_SECRET` |
    | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_AUTH`, `SMTP_STARTTLS`; profile `dev` cố định host `localhost`, dùng `SPRING_MAIL_HOST` để override host |
@@ -69,7 +70,7 @@ docker compose version
 
 ## 6.4. Cách 1: Chạy bằng Docker Compose (khuyến nghị)
 
-**Bước 1.** Kiểm tra Compose hợp lệ và xem tên service thực tế: `compose.yaml` có `postgres`, `backend`, `mailpit`; PostgreSQL publish `5435:5432`, backend `8086:8085`, Mailpit UI `8026:8025`; SMTP 1025 chỉ dùng trong Docker network.
+**Bước 1.** Kiểm tra Compose hợp lệ và xem tên service thực tế: `compose.yaml` có `postgres`, `redis`, `backend`, `mailpit`; PostgreSQL publish `5435:5432`, Redis chỉ publish trên loopback `127.0.0.1:6379`, backend `8086:8085`, Mailpit UI `8026:8025`; SMTP 1025 chỉ dùng trong Docker network.
 
 ```powershell
 docker compose config --quiet
@@ -78,7 +79,7 @@ docker compose config --services
 
 Nếu repository chưa có `compose.yaml` hoặc lệnh kiểm tra báo lỗi, **không tiếp tục với lệnh khởi chạy**; kiểm tra lại bản bàn giao và cấu hình cần thiết.
 
-**Bước 2.** Build và khởi động các service được định nghĩa trong Compose. **Hạn chế hiện tại:** backend bật `dev`, đặt `SMTP_HOST=mailpit`, nhưng `application-dev.properties` cố định `spring.mail.host=localhost`. Cần override `SPRING_MAIL_HOST=mailpit` trong môi trường backend để dùng Mailpit qua network; chỉ thêm biến này vào `.env` chưa đủ vì Compose chưa chuyển nó vào container. Cấu hình hiện tại chưa sửa và luồng OTP qua Compose chưa được xác minh hoạt động:
+**Bước 2.** Build và khởi động các service được định nghĩa trong Compose. Backend chờ PostgreSQL và Redis khỏe mạnh trước khi chạy. **Hạn chế SMTP hiện tại:** backend bật `dev`, đặt `SMTP_HOST=mailpit`, nhưng `application-dev.properties` cố định `spring.mail.host=localhost`. Cần override `SPRING_MAIL_HOST=mailpit` trong môi trường backend để dùng Mailpit qua network; chỉ thêm biến này vào `.env` chưa đủ vì Compose chưa chuyển nó vào container. Cấu hình hiện tại chưa sửa và luồng OTP qua Compose chưa được xác minh hoạt động:
 
 ```powershell
 docker compose up -d --build
@@ -108,7 +109,7 @@ docker compose down
 
 Dùng cách này khi cần debug backend bằng VS Code/IntelliJ hoặc khi Compose chỉ chạy các dịch vụ phụ trợ.
 
-**Bước 1.** Khởi động PostgreSQL (có thể dùng `docker compose up -d postgres`) và SMTP thử nghiệm trước; kiểm tra host/port đang publish:
+**Bước 1.** Khởi động PostgreSQL và Redis (có thể dùng `docker compose up -d postgres redis`) cùng SMTP thử nghiệm trước; kiểm tra host/port đang publish:
 
 ```powershell
 docker ps
@@ -168,7 +169,7 @@ $env:BOOTSTRAP_SUPER_ADMIN_ENABLED = "false"
 
 ### Monitoring và request logs (Phase 2)
 
-Actuator cung cấp `GET /actuator/health` (readiness/liveness) và `GET /actuator/metrics`. Với Compose, dùng cổng host `8086`; chạy local dùng `8085`. Chỉ hai endpoint `health` và `metrics` được expose. Health không tiết lộ chi tiết dependency; khi deployment, giới hạn hai endpoint này bằng network policy hoặc reverse proxy. Có thể đổi cổng quản trị bằng `MANAGEMENT_SERVER_PORT` nếu cần tách khỏi API.
+Actuator cung cấp `GET /actuator/health` (readiness/liveness) và `GET /actuator/metrics`. Với Compose, dùng cổng host `8086`; chạy local dùng `8085`. Health được truy cập công khai nhưng không tiết lộ chi tiết dependency; metrics chỉ dành cho tài khoản `ADMIN` hoặc `SUPER_ADMIN` và cần Bearer JWT. Khi deployment, vẫn nên giới hạn cổng quản trị bằng network policy hoặc reverse proxy. Có thể đổi cổng quản trị bằng `MANAGEMENT_SERVER_PORT` nếu cần tách khỏi API.
 
 Các HTTP request trả `X-Request-Id` và log một dòng gồm `requestId`, method, path, status, thời gian xử lý. Client có thể gửi ID hợp lệ (tối đa 64 ký tự chữ/số, `-`, `_`, `.`) để nối log; ID khác định dạng sẽ được thay bằng UUID. Không log query string, body, headers, email, số điện thoại hoặc thông điệp exception. Micrometer tự thu `http.server.requests` và HikariCP pool gauges; histogram latency bật để quan sát phân vị. Metric `busbooking.lock.wait` có tag `resource=trip|booking` đo thời gian chờ truy vấn pessimistic lock; đây là thời gian call lấy khóa, không phải toàn bộ thời gian transaction.
 
@@ -176,12 +177,61 @@ Kiểm tra nhanh:
 
 ```powershell
 Invoke-RestMethod http://localhost:8085/actuator/health
-Invoke-RestMethod http://localhost:8085/actuator/metrics/http.server.requests
-Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active
-Invoke-RestMethod http://localhost:8085/actuator/metrics/busbooking.lock.wait
+$adminToken = Read-Host "JWT của tài khoản ADMIN/SUPER_ADMIN"
+$metricsHeaders = @{ Authorization = "Bearer $adminToken" }
+Invoke-RestMethod http://localhost:8085/actuator/metrics/http.server.requests -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/busbooking.lock.wait -Headers $metricsHeaders
 ```
 
-Metric lock chỉ xuất hiện sau khi có luồng booking/cancel tương ứng; có thể xem metric có tag bằng query `?tag=resource:trip`. Endpoint metrics phù hợp để kiểm tra thủ công/thu thập nội bộ; repo chưa cấu hình Prometheus/Grafana hoặc cảnh báo ngoài tiến trình.
+Metric lock xuất hiện sau khi có luồng tương ứng; các tag `resource` là `trip`, `booking` và `idempotency`. Metric đo thời gian gọi truy vấn lấy khóa (bao gồm round-trip DB và thời gian chờ khóa), không cô lập riêng thời gian chờ trong PostgreSQL. Hikari `active`, `pending`, `max` và `timeout` giúp phân biệt chờ connection với chờ row lock. Cache `gets` có tag cache/result để theo dõi hit/miss.
+
+```powershell
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:trip" -Headers $metricsHeaders
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:booking" -Headers $metricsHeaders
+Invoke-RestMethod "http://localhost:8085/actuator/metrics/busbooking.lock.wait?tag=resource:idempotency" -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.pending -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.active -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/hikaricp.connections.max -Headers $metricsHeaders
+Invoke-RestMethod http://localhost:8085/actuator/metrics/cache.gets -Headers $metricsHeaders
+```
+
+### Redis cache và kiểm tra booking đồng thời
+
+Cache dùng JSON có kiểu rõ ràng, prefix phiên bản `busbooking:v1`, TTL 10 phút cho địa điểm và 15 giây cho tìm chuyến. Thay đổi địa điểm, tuyến, chuyến, xe, nhà xe hoặc booking xóa cache liên quan sau khi transaction commit. `GET /api/trips/{id}` và `/seats` không cache. Trường `availableSeats` trong kết quả tìm chuyến có thể trễ tối đa TTL; `POST /api/bookings` vẫn khóa trip và kiểm tra/cập nhật PostgreSQL nên không thể đặt dựa trên số ghế cache.
+
+Chạy backend local thì Redis của Compose ở `localhost:6379`; chạy toàn bộ bằng Compose thì backend kết nối nội bộ tới host `redis`. Khi test profile, cache dùng bộ nhớ cục bộ để test không bắt buộc phải có Redis.
+
+Để so sánh cache-off/cache-on trên cùng môi trường, fixture và tải, chạy lần lượt với `SPRING_CACHE_TYPE=none` rồi `SPRING_CACHE_TYPE=redis`. Mặc định Compose dùng Redis; biến môi trường PowerShell có thể ghi đè giá trị trong `.env`:
+
+```powershell
+$env:SPRING_CACHE_TYPE = "none"
+docker compose up -d --force-recreate backend
+# Chạy cùng bài tải, ghi lại latency và tải PostgreSQL.
+
+$env:SPRING_CACHE_TYPE = "redis"
+docker compose up -d --force-recreate backend
+# Chạy lại đúng fixture/workload; đọc cache.gets với JWT ADMIN/SUPER_ADMIN.
+```
+
+Để xác nhận hit và vô hiệu hóa, gọi cùng request hai lần; sau đó thay đổi địa điểm hoặc booking và gọi lại để kiểm tra dữ liệu mới. Redis giữ cache tạm, không phải nơi lưu dữ liệu nghiệp vụ.
+
+Đo tải booking chỉ trên database test/fixture riêng. Tạo ít nhất 8 tài khoản USER test đã xác minh và các chuyến `SCHEDULED` còn đủ ghế, rồi đặt token/ID vào biến môi trường:
+
+```powershell
+$env:BUSBOOKING_TEST_JWTS = '["<jwt-user-1>","<jwt-user-2>","<jwt-user-3>","<jwt-user-4>","<jwt-user-5>","<jwt-user-6>","<jwt-user-7>","<jwt-user-8>"]'
+$env:BUSBOOKING_BOOKING_TRIP_IDS = "[101,102,103,104,105,106,107,108]"
+locust -f load-tests/scripts/mixed_locust.py --host http://localhost:8085 --headless -u 8 -r 4 -t 60s --csv mixed --only-summary
+```
+
+Kịch bản trộn tìm chuyến, xem chi tiết, đặt rồi hủy; `409 INSUFFICIENT_SEATS` được thống kê riêng. Sau lượt tải, xem lock/Hikari/cache metrics và đối chiếu cân bằng ghế trong PostgreSQL. Để xác minh đúng tranh chấp ghế cuối, dùng database test riêng chỉ còn một ghế:
+
+```powershell
+$env:BUSBOOKING_TEST_JWTS = '["<jwt-user-1>","<jwt-user-2>","<jwt-user-3>","<jwt-user-4>","<jwt-user-5>","<jwt-user-6>","<jwt-user-7>","<jwt-user-8>"]'
+python .\load-tests\scripts\last_seat_test.py --base-url http://localhost:8085 --trip-id 42
+```
+
+Kết quả mong đợi là đúng một request `201`, các request còn lại `409 INSUFFICIENT_SEATS`, và database còn 0 ghế trống. Dùng fixture mới hoặc khôi phục database sau lượt chạy.
 
 Với backend local cổng 8085 hoặc Compose publish 8086, khi tài liệu API được bật:
 
