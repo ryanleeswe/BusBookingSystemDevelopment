@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 
@@ -206,6 +207,39 @@ class TripBookingIntegrationTest {
             assertThat(jdbc.queryForObject(
                     "SELECT count(*) FROM bookings WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId))
                     .isEqualTo(2L);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @Order(12)
+    void concurrentRequestsForSameSeatAllowExactlyOneReservation() throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        Callable<Boolean> reserveSeatOne = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            try {
+                bookingService.create(userId, tripId, "Passenger", "0901234567", 1, List.of(1), null);
+                return true;
+            } catch (com.example.busbooking.domain.exception.InsufficientSeatsException conflict) {
+                return false;
+            }
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = pool.submit(reserveSeatOne);
+            Future<Boolean> second = pool.submit(reserveSeatOne);
+
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM trip_seats WHERE trip_id = ? AND seat_no = 1", Long.class, tripId))
+                    .isEqualTo(1L);
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM bookings WHERE trip_id = ? AND status = 'PENDING'", Long.class, tripId))
+                    .isEqualTo(1L);
+            assertThat(jdbc.queryForObject("SELECT available_seats FROM trips WHERE id = ?", Integer.class, tripId))
+                    .isEqualTo(3);
         } finally {
             pool.shutdownNow();
         }
