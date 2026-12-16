@@ -86,6 +86,9 @@ services:
 
   mailpit:
     image: axllent/mailpit:latest
+    ports:
+      # Business probe reads test OTPs from the host; keep the mailbox loopback-only.
+      - "127.0.0.1:${MAILPIT_HTTP_PORT:-8027}:8025"
     networks:
       - data
 

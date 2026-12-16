@@ -2,20 +2,40 @@
 
 ## Staging qua HTTPS
 
-`compose.staging.yaml` chạy độc lập với Compose phát triển. Cung cấp `TLS_CERT_DIR` chứa `fullchain.pem` và `privkey.pem` phù hợp với tên máy chủ. Cấu hình `STAGING_DB_PASSWORD`, hai khóa độc lập `JWT_SECRET` và `EMAIL_OTP_SECRET`, cùng `SMTP_HOST`, `SMTP_PORT` (mặc định 587), `SMTP_USERNAME`, `SMTP_PASSWORD` và `SMTP_FROM`. SMTP dùng xác thực và STARTTLS theo cấu hình mặc định. Nếu frontend khác origin, đặt `CORS_ALLOWED_ORIGINS` thành danh sách origin cụ thể.
+`compose.staging.yaml` chạy độc lập với Compose phát triển. Cung cấp `TLS_CERT_DIR` chứa `fullchain.pem` và `privkey.pem` phù hợp với tên máy chủ. Cấu hình `STAGING_DB_PASSWORD`, hai khóa độc lập `JWT_SECRET` và `EMAIL_OTP_SECRET`, cùng `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` và `SMTP_FROM`. Mặc định staging gửi SMTP nội bộ tới Mailpit trên cổng 1025, không bật auth/STARTTLS; chỉ cấu hình SMTP ngoài khi cần gửi qua nhà cung cấp thật. Nếu frontend khác origin, đặt `CORS_ALLOWED_ORIGINS` thành danh sách origin cụ thể.
 
 ```powershell
-docker compose -p busbooking-staging -f compose.staging.yaml config --quiet
-docker compose -p busbooking-staging -f compose.staging.yaml up -d --build
+$env:SMTP_HOST = "mailpit"
+$env:SMTP_PORT = "1025"
+$env:SMTP_AUTH = "false"
+$env:SMTP_STARTTLS = "false"
+$env:SMTP_FROM = "no-reply@example.invalid"
+docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml config --quiet
+docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml up -d --build
 ```
 
-Chỉ NGINX publish cổng HTTPS (mặc định 8443, cấu hình bằng `HTTPS_PORT`). PostgreSQL ở mạng dữ liệu nội bộ. NGINX chỉ chuyển tiếp `/api/`, giới hạn body 64 KiB và áp hạn mức khởi điểm 30 request/giây/IP với burst 60. Spring vẫn kiểm tra JWT, vai trò, quyền sở hữu và hạn mức xác thực riêng. Tomcat chỉ nhận thông tin chuyển tiếp từ IP cố định của NGINX, và NGINX ghi đè thông tin địa chỉ client. Nếu subnet `172.30.85.0/24` trùng mạng hiện có, cập nhật subnet, dải cấp IP động, IP gateway và regex Tomcat cùng nhau. Giữ IP cố định của gateway ngoài dải cấp IP động.
+NGINX publish HTTPS (mặc định 8443, cấu hình bằng `HTTPS_PORT`). Mailpit chỉ publish HTTP API trên loopback `127.0.0.1:8027` để probe lấy OTP; SMTP vẫn ở mạng nội bộ. PostgreSQL và Redis ở mạng dữ liệu nội bộ; backend không publish cổng host. NGINX chỉ chuyển tiếp `/api/`, giới hạn body 64 KiB và áp hạn mức khởi điểm 30 request/giây/IP với burst 60. Spring vẫn kiểm tra JWT, vai trò, quyền sở hữu và hạn mức xác thực riêng. Tomcat chỉ nhận thông tin chuyển tiếp từ IP cố định của NGINX, và NGINX ghi đè thông tin địa chỉ client. Nếu subnet `172.30.85.0/24` trùng mạng hiện có, cập nhật subnet, dải cấp IP động, IP gateway và regex Tomcat cùng nhau. Giữ IP cố định của gateway ngoài dải cấp IP động.
 
-Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ, gọi `GET /api/trips` và xác minh đăng ký/gửi OTP qua SMTP staging. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
+### Probe nghiệp vụ qua NGINX
+
+Probe dùng email `example.invalid`, mật khẩu/điện thoại ngẫu nhiên và Mailpit; không gửi email ra ngoài hoặc dùng dữ liệu người thật. Các API đăng ký, xác minh, đăng nhập và hồ sơ đều được gọi qua HTTPS NGINX. Script lấy OTP từ Mailpit qua cổng loopback `8027`, kiểm tra status/body, trạng thái `USER`/`emailVerified`, không để lộ OTP/JWT trong phản hồi đăng ký, và xác minh `X-Request-ID`, HSTS, `nosniff` cùng `Cache-Control: no-store`.
+
+Khi staging stack đang chạy và chứng chỉ local nằm ở `dev-certs/fullchain.pem`, chạy từ PowerShell tại gốc repository:
+
+```powershell
+py -3 .\scripts\business_probe.py `
+  --base-url https://localhost:8443 `
+  --mailpit-url http://127.0.0.1:8027 `
+  --ca-cert .\dev-certs\fullchain.pem
+```
+
+Kết quả thành công kết thúc bằng `BUSINESS PROBE PASSED`. Script chỉ chấp nhận gateway HTTPS và Mailpit HTTP trên localhost. Mỗi lần chạy tạo tài khoản thử mới để có thể chạy lặp lại; stack staging cô lập nên chỉ dùng database thử nghiệm. Workflow CI được cấu hình chạy cùng probe với database và Mailpit dùng riêng cho job, sau đó xóa stack cùng volume.
+
+Kiểm tra HTTPS bằng tên máy chủ khớp chứng chỉ và gọi `GET /api/trips`. Kiểm tra Swagger, DB và cổng backend không được công khai từ host staging. Nếu benchmark qua NGINX, ghi riêng tỷ lệ `429` từ hạn mức ở biên. Dùng chế độ kết nối nội bộ riêng cho benchmark năng lực backend.
 
 Staging bật `AUTH_RATE_LIMIT_SHARED` để các backend dùng chung hạn mức trong PostgreSQL. Có thể chạy staging với `--scale backend=2`. Các replica cần cùng dùng một database và cùng ngưỡng hạn mức. Khi bộ đếm dùng chung gặp lỗi, API xác thực trả `503 RATE_LIMIT_UNAVAILABLE`. Cấu hình ngoài staging mặc định giữ bộ đếm trong tiến trình và có thể bật chế độ chia sẻ bằng `AUTH_RATE_LIMIT_SHARED=true`.
 
-Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, quét dependency Maven và image backend bằng Trivy, rồi chạy hai replica từ đúng image đã quét. Lỗ hổng HIGH hoặc CRITICAL làm job thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Kiểm thử HTTPS xác minh API công khai, giới hạn kích thước body và phản hồi `429` kèm `Retry-After` khi vượt hạn mức đăng nhập. Luồng nhận OTP cần được kiểm tra với SMTP staging.
+Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull request. Workflow chạy Maven test với PostgreSQL riêng, quét dependency Maven và image backend bằng Trivy, rồi chạy hai replica từ đúng image đã quét. Lỗ hổng HIGH hoặc CRITICAL làm job thất bại. Báo cáo được lưu trong artifact `trivy-reports`. Kiểm thử HTTPS xác minh probe nghiệp vụ đăng ký/OTP/đăng nhập, API công khai, giới hạn kích thước body và phản hồi `429` kèm `Retry-After` khi vượt hạn mức đăng nhập.
 
 
 ## 6.1. Các thành phần cần chạy
@@ -33,6 +53,7 @@ Workflow `.github/workflows/security.yml` chạy khi push hoặc mở pull reque
 | Docker Desktop + Docker Compose | Cách chạy ưu tiên; bật Linux containers |
 | JDK 21 | Cần khi build/chạy backend trực tiếp trên Windows |
 | Maven | **Không cần cài riêng** nếu dùng Maven Wrapper (`mvnw.cmd`) |
+| Python 3.11+ | Dùng để chạy probe nghiệp vụ và một số script kiểm thử; probe chỉ dùng thư viện chuẩn Python |
 | PostgreSQL / Redis | Có thể chạy bằng Docker; không cần cài trực tiếp trên Windows nếu Compose đã cung cấp dịch vụ |
 
 Kiểm tra nhanh:

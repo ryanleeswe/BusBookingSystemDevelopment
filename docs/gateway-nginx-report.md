@@ -13,7 +13,7 @@ Client / Postman
   -> PostgreSQL and Redis on the internal data network
 ```
 
-The staging Compose file publishes only the gateway. The backend has no host port and joins the ingress and internal data networks. PostgreSQL and Redis join only the internal data network. Redis serves the short-lived catalog read cache; the staging profile shares authentication rate-limit state through PostgreSQL (`AUTH_RATE_LIMIT_SHARED=true`). Neither data service is published on a host port.
+The staging Compose file publishes the NGINX gateway on loopback HTTPS and Mailpit's HTTP API on loopback for the synthetic business probe. The backend has no host port and joins the ingress and internal data networks. PostgreSQL and Redis join only the internal data network. Redis serves the short-lived catalog read cache; the staging profile shares authentication rate-limit state through PostgreSQL (`AUTH_RATE_LIMIT_SHARED=true`). Neither data service is published on a host port.
 
 NGINX owns edge concerns: TLS 1.2/1.3, a 64 KiB request body cap, a 10 second client body timeout, per-client-IP request limiting (30 requests/second, burst 60), upstream connect/send/read timeouts, and overwrite of forwarded client/protocol headers. Spring remains responsible for JWT, role, ownership, and application CORS policy. The gateway clears untrusted `Forwarded` and forwarded host/port headers and replaces `X-Forwarded-For` with the immediate peer address. The backend trusts forwarded headers only from the gateway's fixed staging address.
 
@@ -31,6 +31,8 @@ Updated `.github/workflows/security.yml` staging smoke checks to run `nginx -t` 
 
 Added the missing Redis service to `compose.staging.yaml` and pointed both backend replicas at it. The initial `/api/trips` probe returned 500 because the staging stack lacked the Redis instance required by `TripSearchReadCache`; after adding Redis with a health check and making the backends wait for it, the probe returned 200.
 
+Added `scripts/business_probe.py` for a repeatable synthetic registration, Mailpit OTP, email verification, login, and authenticated profile flow through the HTTPS gateway. The script validates response status/body and gateway headers, keeps OTP/JWT out of output, and restricts both service URLs to localhost. `compose.staging.yaml` publishes only Mailpit's HTTP API on `127.0.0.1:8027` for OTP retrieval; SMTP stays on the internal network. CI configures SMTP to use Mailpit and runs the same probe against its ephemeral staging stack.
+
 HSTS is appropriate here because this server listens only on HTTPS. The API does not set a Content-Security-Policy at the proxy because it serves API responses rather than a browser-rendered application; CORS allowlisting remains in Spring and is configured with `CORS_ALLOWED_ORIGINS`.
 
 ## Verification matrix
@@ -42,25 +44,32 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 | Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed; rechecked 2026-12-16: all five containers Up, PostgreSQL and Redis healthy, gateway published on 8443 |
 | NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally; rechecked 2026-12-16; also added to CI smoke job |
 | `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed; rechecked 2026-12-16: HTTP 200 via `https://127.0.0.1:8443`, request ID and all configured security headers present |
+| Synthetic business probe | Register via NGINX, receive OTP in Mailpit, verify email, login, and read `/api/auth/me`; no credentials printed | Implemented in `scripts/business_probe.py` and added to CI staging smoke; local execution not yet recorded |
 | CORS through gateway | Allowlisted origin is echoed; non-allowlisted origin is rejected | Passed: allowed 200 with ACAO; rejected 403 without ACAO |
 | Unknown public path and `/v3/api-docs` | 404 at gateway | Passed: `/v3/api-docs` returned 404 |
 | Request larger than 64 KiB | 413 | Passed: 65,537-byte request returned 413 |
 | Login burst beyond application quota | 429 with `Retry-After` and gateway security headers | Passed locally via IPv4: 10 requests returned 401, request 11 returned 429 with `Retry-After` and gateway headers; also covered in CI |
 | NGINX per-IP edge quota | 429 from NGINX's `limit_req` with security headers and `Retry-After` | Added to CI using 120 parallel read-only catalog requests; local parallel curl attempt failed TLS before sending requests due Windows Schannel credential errors |
 | Spoofed forwarding headers | Backend sees gateway-overwritten client address/protocol values | Not run |
-| Backend/database/cache host port exposure | No published host ports for backend, PostgreSQL, or Redis | Passed in rendered Compose model; gateway alone publishes host port 8443 and the data network is internal |
+| Backend/database/cache host port exposure | No published host ports for backend, PostgreSQL, or Redis; Mailpit API loopback-only | Passed in Compose configuration; only NGINX HTTPS and loopback Mailpit API publish host ports |
 
 ## Local execution notes
 
-The Compose model check passed with a local-only env file. Its rendered model confirms that only NGINX publishes host port 8443, backend and data services have no published ports, and the data network is internal. Windows reports approximately 79.5 GB free on D:, so disk capacity is not the blocker. Earlier Docker CLI calls hung, but the user's PowerShell confirmed the `desktop-linux` engine and staging was started from that shell. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values, a local CORS allowlist entry, and placeholder SMTP credentials and is ignored by Git. The placeholder SMTP host is intentionally invalid, so email delivery flows are outside this gateway smoke setup. To rerun staging:
+The Compose model check passed with a local-only env file. The rendered model keeps backend and data services off host ports, publishes NGINX on `8443`, and publishes only the Mailpit HTTP API on loopback `8027`; the data network is internal. Windows reports approximately 79.5 GB free on D:, so disk capacity is not the blocker. Earlier Docker CLI calls hung, but the user's PowerShell confirmed the `desktop-linux` engine and staging was started from that shell. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values, a local CORS allowlist entry, and placeholder SMTP credentials and is ignored by Git. For the business probe, override SMTP to local Mailpit (`SMTP_HOST=mailpit`, port `1025`, auth/STARTTLS disabled); no external mail provider is contacted. To rerun staging:
 
 ```powershell
+$env:SMTP_HOST = "mailpit"
+$env:SMTP_PORT = "1025"
+$env:SMTP_AUTH = "false"
+$env:SMTP_STARTTLS = "false"
+$env:SMTP_FROM = "no-reply@example.invalid"
 docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml config --quiet
 docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml up -d --build --scale backend=2
 docker compose --env-file .env.staging.local -p busbooking-staging -f compose.staging.yaml ps
+py -3 scripts/business_probe.py --base-url https://localhost:8443 --mailpit-url http://127.0.0.1:8027 --ca-cert dev-certs/fullchain.pem
 ```
 
-Use Postman with `https://localhost:8443/api/trips` (or `https://127.0.0.1:8443/api/trips`), trusting the local self-signed certificate for the test. Confirm the response has `X-Request-ID`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Strict-Transport-Security`. Runtime checks passed for NGINX syntax, HTTPS catalog response, CORS allow/reject, docs denial, the 413 body limit, and the application login quota. On 2026-12-16 the running Compose stack was rechecked: both backends and gateway were Up, PostgreSQL and Redis were healthy, `nginx -t` passed, and the IPv4 HTTPS catalog request returned 200. The only check still unverified locally is NGINX per-IP saturation; the Windows parallel curl client failed TLS before sending requests. CI includes a Linux saturation check, plus the shared auth limiter and replica-image assertions; a remote GitHub Actions run has not been observed here.
+Use Postman with `https://localhost:8443/api/trips` (or `https://127.0.0.1:8443/api/trips`), trusting the local self-signed certificate for the test. Confirm the response has `X-Request-ID`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Strict-Transport-Security`. Runtime checks passed for NGINX syntax, HTTPS catalog response, CORS allow/reject, docs denial, the 413 body limit, and the application login quota. On 2026-12-16 the running Compose stack was rechecked: both backends and gateway were Up, PostgreSQL and Redis were healthy, `nginx -t` passed, and the IPv4 HTTPS catalog request returned 200. The business probe is implemented and included in CI; local execution and a remote GitHub Actions result have not yet been recorded. The only existing gateway quota check still unverified locally is NGINX per-IP saturation; the Windows parallel curl client failed TLS before sending requests. CI includes a Linux saturation check, plus the shared auth limiter and replica-image assertions.
 
 ## Deployment boundary
 
