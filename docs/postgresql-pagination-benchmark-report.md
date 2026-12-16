@@ -99,9 +99,14 @@ Execution Time: 0.096 ms         -- count, không lọc ngày
 
 ## 5. Lựa chọn index và migration
 
-Unique index V14 routes(origin_id, destination_id) đã được planner dùng để tìm tuyến. Điểm tốn kém trước index là Seq Scan toàn bảng trips cho cả trang lẫn count. Thử nghiệm một index ghép (route_id, departure_time, id) cho thấy PostgreSQL có thể đưa khoảng thời gian vào Index Cond và dùng Index Only Scan cho count ngày. Tuy nhiên, so sánh thời gian dưới một mili giây dao động giữa các lượt đo và không thể hiện lợi ích ổn định đủ để giữ index rộng hơn.
+Unique index V14 `routes(origin_id, destination_id)` đã được planner dùng để tìm tuyến. Điểm tốn kém trước index nằm ở bước tìm chuyến: cả truy vấn trang lẫn truy vấn count đều Seq Scan toàn bảng `trips` (100.000 dòng). Vì vậy, ứng viên cần kiểm tra tiếp là index trên khóa nối `trips.route_id`.
 
-Vì index đơn đã giảm rõ scan, buffers và thời gian cho cả hai truy vấn, lựa chọn ít index nhất là:
+| Phương án | Bằng chứng từ plan/workload | Quyết định |
+|---|---|---|
+| Index đơn `(route_id)` | Chuyển bước đọc `trips` từ Seq Scan 100.000 dòng sang Index Scan tìm 112 chuyến theo tuyến. Cải thiện rõ thời gian và buffer cho cả truy vấn trang lẫn count, có và không lọc ngày. | **Chọn**: lợi ích rõ với workload đo được và chỉ thêm một index hẹp. |
+| Index ghép `(route_id, departure_time, id)` | Có thể đưa khoảng thời gian vào Index Cond và dùng Index Only Scan cho count có ngày. Tuy nhiên, ở thời gian dưới một mili giây, chênh lệch dao động giữa các lượt đo và không cho thấy lợi ích ổn định so với index đơn. | **Không chọn**: index rộng hơn nhưng chưa chứng minh được lợi ích bổ sung ổn định. |
+
+Do đó, chọn ít index nhất có tác dụng rõ ràng là tạo duy nhất index đơn `trips(route_id)`:
 
 ~~~sql
 CREATE INDEX idx_trips_route_id ON trips (route_id);
