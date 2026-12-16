@@ -2,6 +2,8 @@
 
 Tài liệu này ghi lại các cải tiến sau Pha 1 và cách chạy, kiểm thử dự án trên Windows PowerShell. Chạy các lệnh từ thư mục gốc repository.
 
+[Đo lại theo cấu hình Kaggle của nhóm 1 và tải tăng 20–60 người dùng](results/phase2-performance/README.md)
+
 ## 1. Mốc đối chiếu Pha 1
 
 Pha 1 xây nền tảng đặt vé với Java 21, Spring Boot, PostgreSQL, Flyway, JWT và OTP qua email. Nhóm đã dùng Locust trên Kaggle CPU để đo riêng tải đọc chuyến và tải đặt vé. Tại 20 người dùng ảo, snapshot CSV ghi 48,01 request/giây cho GET chuyến và 47,21 request/giây cho POST đặt vé, cả hai 0 lỗi. Các lượt này dùng workload và môi trường riêng, nên dùng làm mốc Pha 1. [Kết quả chi tiết](README.md)

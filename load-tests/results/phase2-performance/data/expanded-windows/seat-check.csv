@@ -1,0 +1,4 @@
+users,trips,imbalanced_trips,confirmed_bookings,cancelled_bookings,confirmed_seats
+20,72,0,337,80,337
+40,72,0,595,220,595
+60,72,0,1025,291,1025

@@ -18,6 +18,24 @@ python load-tests/scripts/mixed_benchmark.py --host http://localhost:8085 --outp
 
 Runner thực hiện ba lượt và ghi `summary.csv` gồm số request, số lỗi, RPS, p95 và p99 theo endpoint và theo lượt. Đối chiếu DB trước và sau benchmark. Chạy lại trên fixture sạch nếu còn vé xác nhận hoặc số ghế mất cân bằng. Khi so sánh, ghi SHA-256 của JAR và lấy mẫu CPU/RSS của Java, log GC và số kết nối/chờ khóa trong `pg_stat_activity` theo cùng mốc thời gian với CSV.
 
+## Tải tăng với nhiều hành vi
+
+`expanded_benchmark.py` đo lần lượt **20, 40 và 60 người dùng ảo**. Mỗi người dùng đăng nhập bằng tài khoản USER riêng trước khi đo. Fixture mô phỏng một hãng xe với 3 tuyến, 6 lượt khởi hành mỗi tuyến mỗi ngày trong 4 ngày, 36 ghế/chuyến. Tác vụ có trọng số 12 tìm theo điểm đi, điểm đến và ngày, 3 xem danh sách, 8 xem chi tiết chuyến, 4 đặt một ghế với `Idempotency-Key`, 2 xem lịch sử đặt vé và 1 hủy vé đã đặt. Nếu chưa có vé để hủy, người dùng xem lịch sử. Nhịp nghỉ 0,3–0,7 giây tạo đợt tập trung nhiều thao tác trong thời gian ngắn. Số người dùng ảo là số phiên hoạt động đồng thời. Đọc RPS thực tế trong CSV để xác định tải.
+
+Khởi động một backend trỏ vào **database benchmark mới** đã được Flyway tạo schema. Trên tiến trình backend test, đặt `AUTH_RATE_LOGIN_LIMIT=120` cho bước phát token fixture ngoài cửa sổ đo. Dùng Mailpit nếu muốn giữ luồng gửi xác nhận hoạt động trong lúc đo. Chạy các lệnh dưới đây từ gốc repository và sửa DSN theo database benchmark.
+
+```powershell
+python -m pip install locust==2.47.0 'psycopg[binary]' bcrypt psutil tzdata
+$env:BUSBOOKING_BENCH_DSN = 'host=127.0.0.1 port=55433 dbname=busbooking_bench user=busbooking_test password=local_test_only'
+python load-tests/scripts/expanded_benchmark.py --host http://127.0.0.1:8085 --output target/load-expanded-01 --users 20 40 60 --warmup 20 --duration 60 --spawn-rate 10
+```
+
+Thêm `--java-pid <PID>` nếu muốn đo CPU và RSS của tiến trình Java theo chu kỳ một giây. Runner đi thẳng vào backend và dùng PostgreSQL trong DSN để đối soát. Runner tự tạo dữ liệu giả, cho mỗi mức warm-up đủ 20 giây sau khi tất cả người dùng được tạo, sau đó tính thống kê từ các request bắt đầu trong đúng 60 giây đo. Runner chờ request đang thực hiện kết thúc trước khi đối soát, xóa booking fixture và khôi phục ghế trước khi sang mức tiếp theo. Dữ liệu ở mức cuối còn trong database để kiểm tra lại, do đó dùng database trống mới và thư mục kết quả mới cho lần chạy sau.
+
+- `summary.csv` có RPS tổng, RPS thành công, trung bình, p50, p95, p99 và tỷ lệ lỗi theo mỗi API. `409 INSUFFICIENT_SEATS` được đếm riêng trong `seat_conflicts` và có mặt trong RPS tổng. Lỗi mạng, HTTP 429, 5xx và mã bất ngờ được tính là lỗi yêu cầu.
+- `u*_requests.csv` lưu thời điểm bắt đầu tương đối, mã HTTP và độ trễ từng request. `u*_resources.csv` lưu CPU/RSS Java khi có PID, số kết nối PostgreSQL và số kết nối đang chờ khóa tại từng mẫu. CPU Java 100% tương ứng một lõi logic. `manifest.json` lưu cấu hình và các mốc UTC của cửa sổ đo.
+- `seat-check.csv` kiểm tra `ghế trống + số ghế đã xác nhận = sức chứa xe` ở từng chuyến. Số vé xác nhận có thể lớn hơn 0 do kịch bản giữ phần lớn vé. Số liệu đối soát bao gồm cả ramp-up và warm-up. Runner trả mã lỗi nếu còn chuyến lệch ghế, xảy ra lỗi yêu cầu trong cửa sổ đo hoặc phát hiện lỗi trong tác vụ Locust.
+
 ## Kiểm tra tranh chấp ghế cuối
 
 Dùng database test riêng với một Trip `SCHEDULED` chỉ còn đúng một ghế và 2–50 tài khoản USER test độc lập. Nạp access token của các tài khoản vào biến môi trường `BUSBOOKING_TEST_JWTS` dưới dạng mảng JSON. Script dùng thư viện chuẩn Python, mở các request đồng thời và chỉ in số lượng phản hồi.

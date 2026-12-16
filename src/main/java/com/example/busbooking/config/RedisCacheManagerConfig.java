@@ -1,6 +1,7 @@
 package com.example.busbooking.config;
 
 import com.example.busbooking.api.dto.trip.TripResponse;
+import com.example.busbooking.business.result.PageResult;
 import com.example.busbooking.domain.model.Location;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -25,8 +26,8 @@ public class RedisCacheManagerConfig {
     RedisCacheManager redisCacheManager(RedisConnectionFactory connectionFactory, ObjectMapper objectMapper) {
         JavaType locationsType = objectMapper.getTypeFactory()
                 .constructCollectionType(List.class, Location.class);
-        JavaType tripsType = objectMapper.getTypeFactory()
-                .constructCollectionType(List.class, TripResponse.class);
+        JavaType pagedTripsType = objectMapper.getTypeFactory()
+                .constructParametricType(PageResult.class, TripResponse.class);
 
         RedisCacheConfiguration defaults = RedisCacheConfiguration.defaultCacheConfig()
                 .disableCachingNullValues()
@@ -40,7 +41,7 @@ public class RedisCacheManagerConfig {
         RedisCacheConfiguration trips = defaults
                 .entryTtl(Duration.ofSeconds(15))
                 .serializeValuesWith(SerializationPair.fromSerializer(
-                        new JacksonJsonRedisSerializer<>(objectMapper, tripsType)));
+                        new JacksonJsonRedisSerializer<>(objectMapper, pagedTripsType)));
 
         return RedisCacheManager.builder(connectionFactory)
                 .cacheDefaults(defaults)

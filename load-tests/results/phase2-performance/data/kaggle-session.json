@@ -1,0 +1,20 @@
+{
+  "run_version_url": "https://www.kaggle.com/code/namhai2211/bus-booking-benchmark-pha-2-cpu/output?scriptVersionId=378559201",
+  "output_zip": "busbooking-kaggle-replay-20261205T154254Z.zip",
+  "phase1_rebuilt_source": "4183e276faf49aea1961bcfab1a063c47ba6461f",
+  "phase1_rebuilt_jar_sha256": "9c9445ca49f129f2887bcd2746c2c8fd5d8a70bf822b004ff8e32bd5997eac05",
+  "phase2_workspace_head": "a1c08f193a6993a5d8d91d1860ff65d1741cc2bf",
+  "phase2_jar_sha256": "e3c824a2b3d8b66e20c19ef0c5315d78011943a82932e8eee18e63c8da0a57a8",
+  "phase2_before_jar_sha256": "9b918bb3db012aca96207170f6222cbf82df94372c96c291e18e660cb110a10c",
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+  "logical_cpus": 4,
+  "ram_total_gib": 31.35,
+  "cpu_quota": "400000 100000",
+  "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+  "java": "Amazon Corretto 21.0.13.0.11",
+  "postgresql": "16.15-0ubuntu0.24.04.1",
+  "mailpit": "1.32.0",
+  "python": "3.13.18",
+  "locust": "2.47.0",
+  "psutil": "5.9.5"
+}

@@ -3,7 +3,9 @@ package com.example.busbooking.api.service;
 import com.example.busbooking.api.dto.trip.TripResponse;
 import com.example.busbooking.api.mapper.TripDtoMapper;
 import com.example.busbooking.business.command.SaveLocationCommand;
+import com.example.busbooking.business.command.PageQuery;
 import com.example.busbooking.business.port.repository.LocationRepository;
+import com.example.busbooking.business.result.PageResult;
 import com.example.busbooking.business.service.LocationService;
 import com.example.busbooking.business.service.TripService;
 import com.example.busbooking.config.CacheNames;
@@ -70,35 +72,63 @@ class ReadCacheTest {
 
         Trip trip = scheduledTrip(4);
         TripResponse response = tripResponse(4);
-        when(tripService.searchTrips(1L, 2L, DATE)).thenReturn(List.of(trip));
+        PageQuery pageQuery = new PageQuery(0, 20);
+        when(tripService.searchTrips(1L, 2L, DATE, pageQuery))
+                .thenReturn(new PageResult<>(List.of(trip), 0, 20, 1));
         when(tripDtoMapper.toResponse(trip)).thenReturn(response);
-        tripSearchReadCache.search(1L, 2L, DATE);
-        tripSearchReadCache.search(1L, 2L, DATE);
-        verify(tripService, times(1)).searchTrips(1L, 2L, DATE);
+        tripSearchReadCache.search(1L, 2L, DATE, pageQuery);
+        tripSearchReadCache.search(1L, 2L, DATE, pageQuery);
+        verify(tripService, times(1)).searchTrips(1L, 2L, DATE, pageQuery);
 
         locationService.create(new SaveLocationCommand("Danang", "Danang", "Center"));
 
         assertEquals(List.of(location), locationService.search("Han"));
-        tripSearchReadCache.search(1L, 2L, DATE);
+        tripSearchReadCache.search(1L, 2L, DATE, pageQuery);
         verify(locationRepository, times(2)).search("Han");
-        verify(tripService, times(2)).searchTrips(1L, 2L, DATE);
+        verify(tripService, times(2)).searchTrips(1L, 2L, DATE, pageQuery);
     }
 
     @Test
     void tripSearchCacheSeparatesSearchCriteria() {
         Trip firstTrip = scheduledTrip(4);
         Trip secondTrip = scheduledTrip(3);
-        when(tripService.searchTrips(1L, 2L, DATE)).thenReturn(List.of(firstTrip));
-        when(tripService.searchTrips(1L, 3L, DATE)).thenReturn(List.of(secondTrip));
+        PageQuery pageQuery = new PageQuery(0, 20);
+        when(tripService.searchTrips(1L, 2L, DATE, pageQuery))
+                .thenReturn(new PageResult<>(List.of(firstTrip), 0, 20, 1));
+        when(tripService.searchTrips(1L, 3L, DATE, pageQuery))
+                .thenReturn(new PageResult<>(List.of(secondTrip), 0, 20, 1));
         when(tripDtoMapper.toResponse(firstTrip)).thenReturn(tripResponse(4));
         when(tripDtoMapper.toResponse(secondTrip)).thenReturn(tripResponse(3));
 
-        tripSearchReadCache.search(1L, 2L, DATE);
-        tripSearchReadCache.search(1L, 2L, DATE);
-        tripSearchReadCache.search(1L, 3L, DATE);
+        tripSearchReadCache.search(1L, 2L, DATE, pageQuery);
+        tripSearchReadCache.search(1L, 2L, DATE, pageQuery);
+        tripSearchReadCache.search(1L, 3L, DATE, pageQuery);
 
-        verify(tripService, times(1)).searchTrips(1L, 2L, DATE);
-        verify(tripService, times(1)).searchTrips(1L, 3L, DATE);
+        verify(tripService, times(1)).searchTrips(1L, 2L, DATE, pageQuery);
+        verify(tripService, times(1)).searchTrips(1L, 3L, DATE, pageQuery);
+    }
+
+    @Test
+    void pagedTripSearchCachesEachPageAndPreservesMetadata() {
+        Trip firstTrip = scheduledTrip(4);
+        Trip secondTrip = scheduledTrip(3);
+        PageQuery firstPage = new PageQuery(0, 1);
+        PageQuery secondPage = new PageQuery(1, 1);
+        when(tripService.searchTrips(1L, 2L, DATE, firstPage))
+                .thenReturn(new PageResult<>(List.of(firstTrip), 0, 1, 2));
+        when(tripService.searchTrips(1L, 2L, DATE, secondPage))
+                .thenReturn(new PageResult<>(List.of(secondTrip), 1, 1, 2));
+        when(tripDtoMapper.toResponse(firstTrip)).thenReturn(tripResponse(4));
+        when(tripDtoMapper.toResponse(secondTrip)).thenReturn(tripResponse(3));
+
+        assertEquals(new PageResult<>(List.of(tripResponse(4)), 0, 1, 2),
+                tripSearchReadCache.search(1L, 2L, DATE, firstPage));
+        tripSearchReadCache.search(1L, 2L, DATE, firstPage);
+        assertEquals(new PageResult<>(List.of(tripResponse(3)), 1, 1, 2),
+                tripSearchReadCache.search(1L, 2L, DATE, secondPage));
+
+        verify(tripService, times(1)).searchTrips(1L, 2L, DATE, firstPage);
+        verify(tripService, times(1)).searchTrips(1L, 2L, DATE, secondPage);
     }
 
     private Trip scheduledTrip(int availableSeats) {

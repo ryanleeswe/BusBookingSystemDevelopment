@@ -64,8 +64,8 @@ src/main/java/com/example/busbooking/
 | Thành phần | Công nghệ và cách sử dụng |
 |---|---|
 | Backend | **Java 21, Spring Boot**, build/chạy bằng Maven Wrapper |
-| Database | **PostgreSQL + Spring Data JPA**; **Flyway** quản lý phiên bản schema |
 | Cache | **Redis** cache địa điểm và tìm chuyến; TTL có giới hạn, xóa cache sau commit khi dữ liệu liên quan đổi |
+| Database | **PostgreSQL + Spring Data JPA**; **Flyway V1–V21** quản lý phiên bản schema |
 | Bảo mật | **Spring Security, JWT, BCrypt**, email OTP; phân quyền theo vai trò |
 | Tích hợp | **SMTP** gửi OTP; **Mailpit** hỗ trợ kiểm tra email khi phát triển |
 | API và kiểm thử | REST/JSON, Springdoc OpenAPI/Swagger, JUnit, Mockito, Locust |
@@ -113,8 +113,8 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 
 Kết quả chạy kiểm tải, kiểm thử phân quyền và quét bảo mật được lưu trong [báo cáo xác minh Pha 2](load-tests/results/phase2-verification/README.md).
 
-- **PostgreSQL và tìm kiếm chuyến xe:** Truy vấn hiện trả về toàn bộ danh sách, còn một số index tăng tốc đã được hoãn ở V16; nên phân tích bằng `EXPLAIN ANALYZE` trên dữ liệu đại diện để chọn index phù hợp và bổ sung phân trang.
-- **Booking đồng thời:** Booking dùng transaction, khóa bi quan, cập nhật ghế có điều kiện và `Idempotency-Key`; metric `busbooking.lock.wait` ghi thời gian gọi lấy khóa cho trip, booking và idempotency. `DB_LOCK_TIMEOUT_MS` và các biến `DB_POOL_*` cho phép cấu hình timeout/pool; chỉ tăng pool sau khi đo Hikari và PostgreSQL dưới tải.
+- **PostgreSQL và tìm kiếm chuyến xe:** API công khai và quản trị đã phân trang trong PostgreSQL; business dùng `PageQuery`/`PageResult`. Migration V21 bổ sung index `trips(route_id)` dựa trên `EXPLAIN (ANALYZE, BUFFERS)`. Workload, plan, số đo trước/sau và kiểm thử được ghi trong [báo cáo benchmark phân trang PostgreSQL](docs/postgresql-pagination-benchmark-report.md).
+- **Booking đồng thời:** Booking giữ chỗ và đặt ghế dùng transaction, khóa bi quan, cập nhật ghế có điều kiện, ràng buộc unique theo chuyến/ghế và `Idempotency-Key`. Metric `busbooking.lock.wait` ghi thời gian gọi lấy khóa cho trip, booking và idempotency; `DB_LOCK_TIMEOUT_MS` và các biến `DB_POOL_*` cấu hình timeout/pool. Khi tải lớn, tiếp tục đo thời gian chờ khóa, timeout và connection pool trước khi tăng pool.
 - **Booking (đã bổ sung):** Booking có state machine `PENDING → CONFIRMED → CANCELLED` và `PENDING → EXPIRED`; ghế được giữ 15 phút mặc định, sau đó scheduler hoàn ghế. `POST /api/bookings` yêu cầu `Idempotency-Key`; có thể gửi `seatNumbers` hoặc để hệ thống tự xếp ghế. Chính sách hủy mặc định: hoàn 100% trước giờ chạy từ 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau giờ khởi hành. Đây là số tiền hoàn nghiệp vụ, chưa tích hợp cổng thanh toán. Chi tiết xem [API design](docs/04-api-design.md).
 - **Redis Cache cho API đọc:** `GET /api/locations` có TTL 10 phút; `GET /api/trips` có TTL 15 giây. Cache tìm chuyến bị xóa sau thay đổi booking/chuyến/tuyến/xe/nhà xe/địa điểm. Cache chỉ phục vụ hiển thị; kiểm tra ghế lúc đặt vẫn lấy dữ liệu PostgreSQL trong transaction. Redis chạy cùng Docker Compose; hướng dẫn và lệnh đo xem [Running Guide](docs/06-running-guide.md).
 - **Monitoring và logging:** Spring Boot Actuator/Micrometer cung cấp health, HTTP latency/error, cache hit/miss và HikariCP pool metrics; `busbooking.lock.wait` đo thời gian gọi lấy khóa DB (gồm query round-trip và thời gian bị chặn, không phải toàn bộ transaction). Mỗi HTTP request có `X-Request-Id`, được ghi cùng method/path/status/duration; log không ghi query string, body, headers, danh tính hay thông điệp exception. Endpoint monitoring chỉ expose `health` và `metrics`; cần giới hạn truy cập bằng network/reverse proxy khi triển khai.
