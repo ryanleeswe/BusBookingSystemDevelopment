@@ -78,7 +78,10 @@ jobs:
           fi
 
       - name: Clear previous ZAP output
-        run: rm -f artifacts/zap/zap-report.json artifacts/zap/zap-report.html
+        run: |
+          mkdir -p artifacts/zap
+          rm -f artifacts/zap/zap-report.json artifacts/zap/zap-report.html
+          chmod 0777 artifacts/zap
 
       - name: Run ZAP passive baseline scan
         run: |
@@ -91,6 +94,10 @@ jobs:
       - name: Summarize ZAP alerts
         if: always()
         run: python scripts/security/summarize_zap.py artifacts/zap/zap-report.json --github-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove ZAP automation plan
+        if: always()
+        run: rm -f artifacts/zap/zap.yaml
 
       - name: Upload ZAP report
         if: always()
