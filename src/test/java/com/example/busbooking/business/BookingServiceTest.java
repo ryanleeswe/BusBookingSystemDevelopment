@@ -15,6 +15,8 @@ import com.example.busbooking.domain.model.VehicleSummary;
 import com.example.busbooking.domain.service.BookingCancellationPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -56,6 +58,19 @@ class BookingServiceTest {
         assertTrue(result.getExpiresAt().isAfter(result.getBookedAt()));
         verify(tripRepository).updateAvailableSeats(TRIP_ID, -2);
         verifyNoInteractions(confirmationOutbox);
+    }
+
+    private static List<String> invalidIdempotencyKeys() {
+        return List.of("", "retry key", "k".repeat(129));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidIdempotencyKeys")
+    void create_whenIdempotencyKeyIsInvalid_shouldRejectBeforeReservingSeats(String key) {
+        assertThrows(BusinessException.class,
+                () -> bookingService.create(USER_ID, TRIP_ID, "Passenger", "0901234567", 1, null, key));
+
+        verifyNoInteractions(bookingRepository, tripRepository, confirmationOutbox);
     }
 
     @Test
