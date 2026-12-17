@@ -1,6 +1,6 @@
 # Gateway / NGINX implementation report
 
-Date: 2026-12-16
+Date: 2026-12-17
 Scope: staging ingress for the Bus Booking backend.
 
 ## Architecture
@@ -13,7 +13,7 @@ Client / Postman
   -> PostgreSQL and Redis on the internal data network
 ```
 
-The staging Compose file publishes the NGINX gateway on loopback HTTPS and Mailpit's HTTP API on loopback for the synthetic business probe. The backend has no host port and joins the ingress and internal data networks. PostgreSQL and Redis join only the internal data network. Redis serves the short-lived catalog read cache; the staging profile shares authentication rate-limit state through PostgreSQL (`AUTH_RATE_LIMIT_SHARED=true`). Neither data service is published on a host port.
+The staging Compose file publishes the NGINX gateway on loopback HTTPS and Mailpit's HTTP API on loopback for the synthetic business probe. Mailpit joins the internal data network for SMTP plus a dedicated `probe_access` bridge network for the host-only probe API; it does not join the NGINX ingress network. The backend has no host port and joins the ingress and internal data networks. PostgreSQL and Redis join only the internal data network. Redis serves the short-lived catalog read cache; the staging profile shares authentication rate-limit state through PostgreSQL (`AUTH_RATE_LIMIT_SHARED=true`). Neither data service is published on a host port.
 
 NGINX owns edge concerns: TLS 1.2/1.3, a 64 KiB request body cap, a 10 second client body timeout, per-client-IP request limiting (30 requests/second, burst 60), upstream connect/send/read timeouts, and overwrite of forwarded client/protocol headers. Spring remains responsible for JWT, role, ownership, and application CORS policy. The gateway clears untrusted `Forwarded` and forwarded host/port headers and replaces `X-Forwarded-For` with the immediate peer address. The backend trusts forwarded headers only from the gateway's fixed staging address.
 
@@ -31,7 +31,7 @@ Updated `.github/workflows/security.yml` staging smoke checks to run `nginx -t` 
 
 Added the missing Redis service to `compose.staging.yaml` and pointed both backend replicas at it. The initial `/api/trips` probe returned 500 because the staging stack lacked the Redis instance required by `TripSearchReadCache`; after adding Redis with a health check and making the backends wait for it, the probe returned 200.
 
-Added `scripts/business_probe.py` for a repeatable synthetic registration, Mailpit OTP, email verification, login, and authenticated profile flow through the HTTPS gateway. The script validates response status/body and gateway headers, keeps OTP/JWT out of output, and restricts both service URLs to localhost. `compose.staging.yaml` publishes only Mailpit's HTTP API on `127.0.0.1:8027` for OTP retrieval; SMTP stays on the internal network. CI configures SMTP to use Mailpit and runs the same probe against its ephemeral staging stack.
+Added `scripts/business_probe.py` for a repeatable synthetic registration, Mailpit OTP, email verification, login, and authenticated profile flow through the HTTPS gateway. The script validates response status/body and gateway headers, keeps OTP/JWT out of output, and restricts both service URLs to localhost. `compose.staging.yaml` publishes only Mailpit's HTTP API on `127.0.0.1:8027` for OTP retrieval; SMTP stays on the internal network. A dedicated bridge network lets Docker Desktop publish the loopback port without attaching Mailpit to the NGINX ingress network. CI configures SMTP to use Mailpit and runs the same probe against its ephemeral staging stack.
 
 HSTS is appropriate here because this server listens only on HTTPS. The API does not set a Content-Security-Policy at the proxy because it serves API responses rather than a browser-rendered application; CORS allowlisting remains in Spring and is configured with `CORS_ALLOWED_ORIGINS`.
 
@@ -44,7 +44,7 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 | Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed; rechecked 2026-12-16: all five containers Up, PostgreSQL and Redis healthy, gateway published on 8443 |
 | NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally; rechecked 2026-12-16; also added to CI smoke job |
 | `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed; rechecked 2026-12-16: HTTP 200 via `https://127.0.0.1:8443`, request ID and all configured security headers present |
-| Synthetic business probe | Register via NGINX, receive OTP in Mailpit, verify email, login, and read `/api/auth/me`; no credentials printed | Implemented in `scripts/business_probe.py` and added to CI staging smoke; local execution not yet recorded |
+| Synthetic business probe | Register via NGINX, receive OTP in Mailpit, verify email, login, and read `/api/auth/me`; no credentials printed | Passed twice locally on 2026-12-17 with two backend replicas; also added to CI staging smoke |
 | CORS through gateway | Allowlisted origin is echoed; non-allowlisted origin is rejected | Passed: allowed 200 with ACAO; rejected 403 without ACAO |
 | Unknown public path and `/v3/api-docs` | 404 at gateway | Passed: `/v3/api-docs` returned 404 |
 | Request larger than 64 KiB | 413 | Passed: 65,537-byte request returned 413 |
@@ -55,7 +55,7 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 
 ## Local execution notes
 
-The Compose model check passed with a local-only env file. The rendered model keeps backend and data services off host ports, publishes NGINX on `8443`, and publishes only the Mailpit HTTP API on loopback `8027`; the data network is internal. Windows reports approximately 79.5 GB free on D:, so disk capacity is not the blocker. Earlier Docker CLI calls hung, but the user's PowerShell confirmed the `desktop-linux` engine and staging was started from that shell. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values, a local CORS allowlist entry, and placeholder SMTP credentials and is ignored by Git. For the business probe, override SMTP to local Mailpit (`SMTP_HOST=mailpit`, port `1025`, auth/STARTTLS disabled); no external mail provider is contacted. To rerun staging:
+The Compose model check passed with a local-only env file. The rendered model keeps backend, PostgreSQL, and Redis off host ports, publishes NGINX on `8443`, and publishes only the Mailpit HTTP API on loopback `8027`; Mailpit uses the dedicated `probe_access` bridge for this probe port and the data network remains internal. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values and is ignored by Git. Staging SMTP defaults to local Mailpit (`mailpit:1025`, auth/STARTTLS disabled); no external mail provider is contacted. The business probe passed twice locally on 2026-12-17. To rerun staging:
 
 ```powershell
 $env:SMTP_HOST = "mailpit"
