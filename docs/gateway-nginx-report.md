@@ -41,10 +41,10 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 |---|---|---|
 | Compose config resolves | No missing variables or invalid Compose configuration | Passed with local-only placeholder variables (`docker compose ... config --quiet`) |
 | Local TLS certificate | SAN includes `localhost` and `127.0.0.1`; private key parses | Passed with OpenSSL 3.2.4 |
-| Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed; rechecked 2026-12-16: all five containers Up, PostgreSQL and Redis healthy, gateway published on 8443 |
-| NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally; rechecked 2026-12-16; also added to CI smoke job |
-| `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed; rechecked 2026-12-16: HTTP 200 via `https://127.0.0.1:8443`, request ID and all configured security headers present |
-| Synthetic business probe | Register via NGINX, receive OTP in Mailpit, verify email, login, and read `/api/auth/me`; no credentials printed | Passed twice locally on 2026-12-17 with two backend replicas; also added to CI staging smoke |
+| Staging services | PostgreSQL and Redis healthy; two backends and gateway running | Passed; rechecked 2026-12-17: two backends, gateway, PostgreSQL, Redis, and Mailpit Up/healthy |
+| NGINX config test (`nginx -t`) | Syntax valid with mounted certificate/key | Passed locally; rechecked 2026-12-17; also added to CI smoke job |
+| `GET /api/trips` through HTTPS | Backend response through gateway; request ID and security headers present | Passed; rechecked 2026-12-17: HTTP 200 through local HTTPS gateway |
+| Synthetic business probe | Register via NGINX, receive OTP in Mailpit, verify email, login, and read `/api/auth/me`; no credentials printed | Passed three times locally on 2026-12-17 with two backend replicas; latest rerun verified Flyway V22 and a verified synthetic USER in staging DB; also added to CI staging smoke |
 | CORS through gateway | Allowlisted origin is echoed; non-allowlisted origin is rejected | Passed: allowed 200 with ACAO; rejected 403 without ACAO |
 | Unknown public path and `/v3/api-docs` | 404 at gateway | Passed: `/v3/api-docs` returned 404 |
 | Request larger than 64 KiB | 413 | Passed: 65,537-byte request returned 413 |
@@ -55,7 +55,7 @@ HSTS is appropriate here because this server listens only on HTTPS. The API does
 
 ## Local execution notes
 
-The Compose model check passed with a local-only env file. The rendered model keeps backend, PostgreSQL, and Redis off host ports, publishes NGINX on `8443`, and publishes only the Mailpit HTTP API on loopback `8027`; Mailpit uses the dedicated `probe_access` bridge for this probe port and the data network remains internal. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values and is ignored by Git. Staging SMTP defaults to local Mailpit (`mailpit:1025`, auth/STARTTLS disabled); no external mail provider is contacted. The business probe passed twice locally on 2026-12-17. To rerun staging:
+The Compose model check passed with a local-only env file. The rendered model keeps backend, PostgreSQL, and Redis off host ports, publishes NGINX on `8443`, and publishes only the Mailpit HTTP API on loopback `8027`; Mailpit uses the dedicated `probe_access` bridge for this probe port and the data network remains internal. A seven-day self-signed localhost certificate and private key were generated under ignored `dev-certs/`; `.env.staging.local` holds random local-only DB/JWT/OTP values and is ignored by Git. Staging SMTP defaults to local Mailpit (`mailpit:1025`, auth/STARTTLS disabled); no external mail provider is contacted. The business probe passed three times locally on 2026-12-17; the latest run again confirmed registration, OTP delivery, verification, login, authenticated profile, and safe output. Flyway is at V22, and the staging database contains three verified synthetic `example.invalid` users from these probe runs. To rerun staging:
 
 ```powershell
 $env:SMTP_HOST = "mailpit"
