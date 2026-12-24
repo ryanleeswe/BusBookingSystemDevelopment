@@ -94,7 +94,7 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 - **Kiểm thử tự động:** JUnit/Mockito và integration test; chạy `.\mvnw.cmd test` sau khi cấu hình **database test riêng** như Running Guide.
 - **Load test Pha 1 (Kaggle CPU, Locust):** tại 20 người dùng ảo, snapshot CSV ghi GET **2.834 request / 48,01 RPS**, POST **2.789 / 47,21 RPS**; console cuối lượt ghi tương ứng **2.864 / 48,05 RPS** và **2.816 / 47,16 RPS**. Cả hai nguồn ghi 0 lỗi; nguyên nhân chênh lệch và mốc thống kê chuẩn **chưa xác minh**. Đây là *baseline thử nghiệm*, không phải giới hạn hiệu năng của hệ thống. Xem [kết quả kiểm thử tải](load-tests/README.md).
 
-## 6. Tài liệu chi tiết và bàn giao Pha 2
+## 6. Tài liệu dự án
 
 | Tài liệu | Nội dung |
 |---|---|
@@ -106,33 +106,21 @@ Khi kết nối database thành công, **Flyway kiểm tra/áp dụng các migra
 | [6 Hướng dẫn chạy](docs/06-running-guide.md) | Cấu hình, khởi chạy, kiểm tra và xử lý lỗi |
 | [7 Kết quả kiểm thử tải](load-tests/README.md) | Kết quả baseline Locust, CSV và console |
 | [8 Hướng dẫn kiểm thử tải](load-tests/scripts/load_testing.md) | Hướng dẫn chạy Locust, tạo fixture và phân tích kết quả |
+| [Tổng quan thay đổi Pha 2](docs/phase2-changes.md) | Mạch cải tiến từ vòng đời booking, giữ ghế và thanh toán giả lập đến quan sát hệ thống, mở rộng triển khai và xác minh |
+| [Hướng dẫn triển khai Pha 2](docs/07-phase2-monitoring-logging-and-business.md) | Hướng dẫn chạy/đọc monitoring, request logs, nghiệp vụ Booking, vị trí code và cách kiểm tra |
+| [Tổng hợp cải tiến và kiểm thử Pha 2](load-tests/README-PHASE2.md) | Các hạng mục, cách chạy local/staging, kiểm thử tải và kết quả xác minh |
 | [Thanh toán giả lập](docs/simulated-payment-guide.md) | Vòng đời payment, callback idempotent và cách thử; không tích hợp cổng thanh toán thật |
-| [9 Pha 2: Monitoring, logging và nghiệp vụ Booking](docs/07-phase2-monitoring-logging-and-business.md) | Hướng dẫn chạy/đọc monitoring, request logs, cải tiến Booking, vị trí code, cách test và so sánh Pha 1 |
 | [10 Mục 4: Semgrep và ZAP passive scan](docs/08-phase4-semgrep-zap.md) | Bốn rule bảo mật riêng, cách chạy, tình trạng workflow/CI và ghi nhận giới hạn ZAP |
 
 > **Lưu ý:** Không commit `.env`, mật khẩu, JWT/OTP secret hay dữ liệu cá nhân thật. Khi thay đổi database, tạo migration Flyway mới thay vì sửa migration đã áp dụng.
 
-## 7. Nghiệp vụ được cải tiến từ Pha 1 sang Pha 2
+## 7. Pha 2: cải tiến và kết quả chính
 
-Pha 1 đã có luồng đặt vé và cập nhật số ghế khả dụng. Pha 2 làm rõ vòng đời của một booking và các quy tắc phát sinh quanh việc giữ ghế, hủy vé và gửi lại request. Mục tiêu là để domain, transaction và database cùng bảo vệ một kết quả nhất quán khi có lỗi hoặc nhiều request đồng thời.
+Pha 2 nối các lớp của luồng bán vé thành một quy trình nhất quán hơn: **vòng đời Booking → giữ và giải phóng ghế an toàn → thanh toán giả lập → gửi thông báo → quan sát và kiểm chứng dưới tải**. Các từ khóa chính gồm **state machine, hold expiry, PostgreSQL row locking, seat uniqueness, idempotency, transactional outbox, simulated payment, pagination/indexing, Redis cache, Actuator/Micrometer, request correlation, NGINX/HTTPS, CI security scanning**.
 
-| Nghiệp vụ | Pha 1 | Cải tiến ở Pha 2 | Cách thực hiện trong code |
-|---|---|---|---|
-| Trạng thái booking | Luồng booking ít trạng thái, service có thể điều khiển trạng thái | Có state machine `PENDING → CONFIRMED → CANCELLED` hoặc `PENDING → EXPIRED`; chuyển sai trạng thái bị từ chối | `Booking.confirm()`, `cancel()`, `expire()` trong domain model; service gọi hành vi domain thay vì tự set status |
-| Giữ chỗ có hạn | Ghế được tính qua số chỗ còn trống, không có thời hạn giữ tự giải phóng | Booking mới giữ ghế ở `PENDING` trong 15 phút mặc định; hết hạn trả ghế | `expiresAt` trên Booking; `BookingHoldExpiryScheduler` quét mỗi 30 giây; service đổi trạng thái và hoàn ghế trong transaction. Cấu hình qua `BOOKING_HOLD_DURATION_MINUTES`, `BOOKING_HOLD_EXPIRY_SCAN_MS` |
-| Chọn ghế | Dựa chủ yếu vào số lượng ghế khả dụng | Chọn số ghế cụ thể hoặc để hệ thống tự chọn; database ngăn hai booking giữ cùng ghế trên một chuyến | Bảng `trip_seats`, unique/primary key `(trip_id, seat_no)` trong migration V17; Trip row lock, cập nhật số ghế và ghi ghế trong transaction |
-| Hủy và hoàn tiền | Chưa có quy tắc hoàn theo thời gian thống nhất | ≥24 giờ hoàn 100%; 6–<24 giờ hoàn 50%; <6 giờ hoàn 0%; đã đến giờ chạy thì không hủy | `BookingCancellationPolicy` tách riêng với service/controller; `refundAmount` được lưu để thể hiện quyết định nghiệp vụ. Chưa chuyển tiền thật vì chưa tích hợp cổng thanh toán |
-| Request tạo booking gửi lại | Retry mạng có thể tạo booking/giữ ghế lần nữa | Có `Idempotency-Key`: cùng user, key và payload trả kết quả trước; cùng key nhưng payload khác trả `400`; request đồng thời chỉ giữ ghế một lần | Header tại `BookingController`; fingerprint và advisory transaction lock ở repository PostgreSQL; unique index theo `(user_id, idempotency_key)` trong V17; test retry, cạnh tranh và payload khác |
+- Nghiệp vụ Booking có trạng thái và chính sách giữ/hủy rõ ràng; giao dịch, khóa và ràng buộc database bảo vệ ghế khi request cạnh tranh hoặc gửi lại.
+- Payment giả lập bổ sung bước xác nhận booking qua callback idempotent; không thực hiện giao dịch tiền thật.
+- Tìm chuyến được phân trang/tối ưu truy vấn, API đọc có cache; health, metrics và request ID giúp theo dõi hành vi hệ thống.
+- Kiểm thử tải hỗn hợp, tranh ghế cuối, smoke staging, kiểm tra bảo mật và CI ghi nhận mức độ hoạt động cũng như giới hạn của kết quả.
 
-Những thay đổi này phối hợp với nhau: idempotency ngăn retry tạo booking thứ hai; row lock và unique key bảo vệ ghế khi cạnh tranh; state machine ngăn thao tác không hợp lệ; expiry/cancel giải phóng ghế qua cùng đường xử lý giao dịch. API `GET /api/trips/{tripId}/seats` chỉ là snapshot hiển thị, còn thao tác tạo booking luôn kiểm tra lại ghế bên trong transaction.
-
-Phạm vi và cách kiểm tra từng cải tiến đã giao được mô tả trong [hướng dẫn Phase 2](docs/07-phase2-monitoring-logging-and-business.md). API cụ thể xem [thiết kế API](docs/04-api-design.md); hướng dẫn chạy backend và test xem [hướng dẫn chạy](docs/06-running-guide.md).
-Kết quả chạy kiểm tải, kiểm thử phân quyền và quét bảo mật được lưu trong [báo cáo xác minh Pha 2](load-tests/results/phase2-verification/README.md).
-
-- **PostgreSQL và tìm kiếm chuyến xe:** API công khai và quản trị đã phân trang trong PostgreSQL; business dùng `PageQuery`/`PageResult`. Migration V21 bổ sung index `trips(route_id)` dựa trên `EXPLAIN (ANALYZE, BUFFERS)`. Workload, plan, số đo trước/sau và kiểm thử được ghi trong [báo cáo benchmark phân trang PostgreSQL](docs/postgresql-pagination-benchmark-report.md).
-- **Booking đồng thời:** Booking giữ chỗ và đặt ghế dùng transaction, khóa bi quan, cập nhật ghế có điều kiện, ràng buộc unique theo chuyến/ghế và `Idempotency-Key`. Metric `busbooking.lock.wait` ghi thời gian gọi lấy khóa cho trip, booking và idempotency; `DB_LOCK_TIMEOUT_MS` và các biến `DB_POOL_*` cấu hình timeout/pool. Khi tải lớn, tiếp tục đo thời gian chờ khóa, timeout và connection pool trước khi tăng pool.
-- **Booking (đã bổ sung):** Booking có state machine `PENDING → CONFIRMED → CANCELLED` và `PENDING → EXPIRED`; ghế được giữ 15 phút mặc định, sau đó scheduler hoàn ghế. `POST /api/bookings` yêu cầu `Idempotency-Key`; có thể gửi `seatNumbers` hoặc để hệ thống tự xếp ghế. Chính sách hủy mặc định: hoàn 100% trước giờ chạy từ 24h, 50% từ 6–24h, 0% dưới 6h; không hủy sau giờ khởi hành. Đây là số tiền hoàn nghiệp vụ, chưa tích hợp cổng thanh toán. Chi tiết xem [API design](docs/04-api-design.md).
-- **Redis Cache cho API đọc:** `GET /api/locations` có TTL 10 phút; `GET /api/trips` có TTL 15 giây. Cache tìm chuyến bị xóa sau thay đổi booking/chuyến/tuyến/xe/nhà xe/địa điểm. Cache chỉ phục vụ hiển thị; kiểm tra ghế lúc đặt vẫn lấy dữ liệu PostgreSQL trong transaction. Redis chạy cùng Docker Compose; hướng dẫn và lệnh đo xem [Running Guide](docs/06-running-guide.md).
-- **Monitoring và logging:** Spring Boot Actuator/Micrometer cung cấp health, HTTP latency/error, cache hit/miss và HikariCP pool metrics; `busbooking.lock.wait` đo thời gian gọi lấy khóa DB (gồm query round-trip và thời gian bị chặn, không phải toàn bộ transaction). Mỗi HTTP request có `X-Request-Id`, được ghi cùng method/path/status/duration; log không ghi query string, body, headers, danh tính hay thông điệp exception. Endpoint monitoring chỉ expose `health` và `metrics`; cần giới hạn truy cập bằng network/reverse proxy khi triển khai.
-- **Mở rộng, Docker và CI/CD:** Trên nền Dockerfile/Compose hiện có, chuẩn hóa cấu hình triển khai, bổ sung health check cho backend và pipeline kiểm thử, build image, triển khai. Trước khi chạy nhiều backend instance, cần đưa bộ đếm rate limit đang lưu trong bộ nhớ sang cơ chế dùng chung.
-- **Kiểm thử tải và bảo mật:** Mở rộng baseline Locust bằng dữ liệu lớn hơn, nhiều tài khoản, tải hỗn hợp đọc/ghi và tranh chấp trên cùng chuyến, kết hợp kiểm tra tính nhất quán ghế. Bổ sung kiểm thử bảo mật tự động và quét dependency để mở rộng độ bao phủ cho JWT, OTP, phân quyền và rate limit đã có.
+Đọc [Tổng quan thay đổi Pha 2](docs/phase2-changes.md) để theo dõi mối liên hệ giữa các phần và mở từng báo cáo kiểm chứng. Hướng dẫn thao tác nằm ở [Pha 2: monitoring, logging và Booking](docs/07-phase2-monitoring-logging-and-business.md) và [README kiểm thử Pha 2](load-tests/README-PHASE2.md).
