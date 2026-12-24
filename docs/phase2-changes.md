@@ -34,7 +34,7 @@ Thanh toán thất bại cho phép tạo attempt mới khi hold còn hiệu lự
 
 Ranh giới ở đây rất cụ thể: đây là **mô phỏng**, không gọi ngân hàng hay cổng thanh toán và không chuyển tiền. Callback mô phỏng tin vào kết quả do người dùng đã xác thực gửi lên; nó không thay thế webhook có chữ ký, đối soát hay xử lý hoàn tiền thật. Điều này giữ cho thiết kế use case và port có thể trình bày được mà không khẳng định đã tích hợp provider ngoài.
 
-**Tài liệu liên quan:** [báo cáo triển khai payment giả lập](simulated-payment-report.md), [hướng dẫn thử payment](simulated-payment-guide.md).
+**Tài liệu liên quan:** [báo cáo triển khai thanh toán giả lập](simulated-payment-report.md), [hướng dẫn thử thanh toán giả lập](simulated-payment-guide.md).
 
 ## 4. Cải thiện đường đọc và khả năng vận hành
 
