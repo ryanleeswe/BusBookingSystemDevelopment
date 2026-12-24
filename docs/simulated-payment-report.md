@@ -1,38 +1,38 @@
-# Simulated payment implementation report
+# Báo cáo triển khai thanh toán giả lập
 
-Date: 2026-12-16  
-Scope: demo payment lifecycle for bus bookings; no external payment provider.
+**Ngày:** 16/12/2026
+**Phạm vi:** Vòng đời thanh toán minh họa cho booking xe khách; không tích hợp nhà cung cấp thanh toán bên ngoài.
 
-## Architecture and patterns
+## Kiến trúc và mẫu thiết kế
 
-The payment use case lives in `PaymentService`. It depends on the `PaymentProvider` port and `PaymentRepository` port; `SimulatedPaymentProvider` and `JdbcPaymentRepositoryAdapter` are the adapters. This follows the project's Ports and Adapters layout and uses Strategy so a real provider implementation can be added later without making `PaymentService` depend on its SDK.
+Use case thanh toán được triển khai trong `PaymentService`. Service này phụ thuộc vào port `PaymentProvider` và `PaymentRepository`; `SimulatedPaymentProvider` cùng `JdbcPaymentRepositoryAdapter` là các adapter. Cách tổ chức này tuân theo kiến trúc Ports and Adapters của dự án và sử dụng mẫu Strategy, cho phép bổ sung nhà cung cấp thật sau này mà không khiến `PaymentService` phụ thuộc vào SDK của nhà cung cấp.
 
-Flyway V22 adds a payment-attempt table, unique provider references, per-booking idempotency keys, and a partial unique index that permits only one active/successful payment per booking. The booking row is locked before payment creation and callback processing. Successful callback handling, booking confirmation, payment status update, and confirmation-outbox append share the same database transaction.
+Flyway V22 bổ sung bảng lưu các lần thử thanh toán, mã tham chiếu nhà cung cấp duy nhất, idempotency key theo từng booking và partial unique index để mỗi booking chỉ có tối đa một thanh toán đang hoạt động hoặc thành công. Dòng booking được khóa trước khi tạo thanh toán và xử lý callback. Xử lý callback thành công, xác nhận booking, cập nhật trạng thái thanh toán và thêm sự kiện vào outbox xác nhận cùng nằm trong một transaction cơ sở dữ liệu.
 
-Lifecycle implemented: `PENDING -> SUCCEEDED | FAILED`; a later cancellation of a successful booking records `PARTIALLY_REFUNDED` or `REFUNDED` according to the existing cancellation policy. A failed attempt releases the active-payment slot so a user can retry with a new idempotency key while the booking hold remains live.
+Vòng đời đã triển khai: `PENDING -> SUCCEEDED | FAILED`; nếu booking đã thanh toán thành công bị hủy, hệ thống ghi nhận `PARTIALLY_REFUNDED` hoặc `REFUNDED` theo chính sách hủy hiện có. Lần thanh toán thất bại giải phóng vị trí thanh toán đang hoạt động, cho phép người dùng thử lại bằng idempotency key mới khi thời hạn giữ booking vẫn còn.
 
-## API added
+## API được bổ sung
 
-| Method and path | Behavior |
+| Phương thức và đường dẫn | Hành vi |
 |---|---|
-| `POST /api/bookings/{bookingId}/payments` | Owner starts a simulated attempt; requires `Idempotency-Key` |
-| `POST /api/payments/{paymentId}/simulate-callback` | Owner submits demo `SUCCESS` or `FAILURE`; same-result retries are idempotent |
-| `GET /api/payments/{paymentId}` | Owner reads payment state and refund amount |
+| `POST /api/bookings/{bookingId}/payments` | Chủ sở hữu khởi tạo lần thanh toán giả lập; bắt buộc có `Idempotency-Key` |
+| `POST /api/payments/{paymentId}/simulate-callback` | Chủ sở hữu gửi kết quả minh họa `SUCCESS` hoặc `FAILURE`; gửi lại cùng kết quả có tính idempotent |
+| `GET /api/payments/{paymentId}` | Chủ sở hữu xem trạng thái thanh toán và số tiền hoàn |
 
-The legacy `POST /api/bookings/{bookingId}/confirm` is now restricted to ADMIN/SUPER_ADMIN as an explicit override. Normal users confirm a booking through successful payment.
+API cũ `POST /api/bookings/{bookingId}/confirm` hiện chỉ dành cho ADMIN/SUPER_ADMIN như một cơ chế ghi đè tường minh. Người dùng thông thường xác nhận booking thông qua thanh toán thành công.
 
-Simulation is disabled by default in the normal application profile. Staging Compose sets `PAYMENTS_SIMULATION_ENABLED=true` by default; override it to `false` to disable the demo endpoints. The simulation callback trusts the authenticated demo outcome and is not a real provider webhook.
+Tính năng giả lập mặc định bị tắt trong application profile thông thường. Staging Compose mặc định đặt `PAYMENTS_SIMULATION_ENABLED=true`; đổi thành `false` để tắt các endpoint minh họa. Callback giả lập tin cậy kết quả do người dùng đã xác thực gửi lên, không phải webhook của nhà cung cấp thanh toán thật.
 
-## Verification
+## Xác minh
 
-Ran `TripBookingIntegrationTest`, `BookingServiceTest`, `BookingControllerTest`, and `AdminBookingServiceTest` against PostgreSQL 16 after applying all 22 Flyway migrations: **30 tests passed, 0 failures, 0 errors**. Then reran all 14 booking integration tests after making duplicate success callbacks concurrent; all 14 passed. Coverage includes success and failure, concurrent repeated callbacks, conflicting outcomes, payment-start idempotency, one-active-payment rule, owner checks, denial of the user confirmation bypass, one confirmation-outbox event, and full refund on cancellation.
+Đã chạy `TripBookingIntegrationTest`, `BookingServiceTest`, `BookingControllerTest` và `AdminBookingServiceTest` trên PostgreSQL 16 sau khi áp dụng đủ 22 migration Flyway: **30 bài kiểm thử đạt, 0 lỗi thất bại, 0 lỗi thực thi**. Sau đó, cả 14 bài kiểm thử tích hợp booking được chạy lại khi bổ sung tình huống callback thành công trùng lặp đến đồng thời; cả 14 đều đạt. Phạm vi kiểm thử gồm thanh toán thành công và thất bại, callback lặp đồng thời, kết quả mâu thuẫn, idempotency khi khởi tạo thanh toán, quy tắc chỉ có một thanh toán đang hoạt động, kiểm tra chủ sở hữu, ngăn người dùng bỏ qua bước thanh toán để xác nhận booking, chỉ tạo một sự kiện outbox xác nhận và hoàn tiền toàn bộ khi hủy.
 
-Test execution used an isolated temporary database on localhost port 55433; it did not use the staging database. The temporary PostgreSQL container is removed after the test run.
+Các bài kiểm thử sử dụng database tạm thời riêng tại cổng localhost 55433, không sử dụng database staging. Container PostgreSQL tạm thời được gỡ bỏ sau khi chạy test.
 
-The updated staging image was also built and deployed to both backend replicas. The existing staging database applied migration V22; `payments` exists, `PAYMENTS_SIMULATION_ENABLED=true`, PostgreSQL/Redis are healthy, and `/api/trips` still returns HTTP 200 through NGINX. A payment read without a JWT returned HTTP 401, confirming the API remains authenticated. End-to-end payment requests were verified by the PostgreSQL integration tests rather than written into the persistent staging data.
+Image staging đã cập nhật cũng được build và triển khai lên cả hai backend replica. Database staging hiện có đã áp dụng migration V22; bảng `payments` tồn tại, `PAYMENTS_SIMULATION_ENABLED=true`, PostgreSQL/Redis hoạt động bình thường và `/api/trips` vẫn trả HTTP 200 qua NGINX. Yêu cầu đọc thanh toán không có JWT trả HTTP 401, xác nhận API vẫn yêu cầu xác thực. Các yêu cầu thanh toán end-to-end được xác minh bằng kiểm thử tích hợp PostgreSQL thay vì ghi dữ liệu vào staging có lưu trữ lâu dài.
 
-## Limitations
+## Giới hạn
 
-The simulator performs no bank communication or money movement. It has no signed webhook, settlement/reconciliation, chargeback, real refund transfer, or provider-specific error model. Keep the simulation endpoint unavailable in public production deployments. When integrating a real provider, preserve the idempotency key, booking-row serialization, payment state transitions, and atomic outbox behavior; add callback signature verification and reconciliation.
+Trình giả lập không giao tiếp với ngân hàng và không chuyển tiền. Hệ thống chưa có webhook có chữ ký, quyết toán/đối soát, chargeback, chuyển tiền hoàn thật hoặc mô hình lỗi riêng của nhà cung cấp. Không mở endpoint giả lập trong môi trường production công khai. Khi tích hợp nhà cung cấp thật, cần giữ nguyên idempotency key, cơ chế tuần tự hóa bằng khóa dòng booking, các chuyển trạng thái thanh toán và hành vi outbox nguyên tử; đồng thời bổ sung xác minh chữ ký callback và đối soát.
 
-Postman steps: [`simulated-payment-guide.md`](simulated-payment-guide.md).
+Các bước thử bằng Postman: [`simulated-payment-guide.md`](simulated-payment-guide.md).
